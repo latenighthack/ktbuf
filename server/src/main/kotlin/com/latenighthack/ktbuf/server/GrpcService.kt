@@ -135,49 +135,53 @@ public fun <Server: Any> Routing.serveStreamingOut(
     limits: ProtobufLimits,
     contextProcessor: (GrpcRequestContext) -> GrpcRequestContext = { it }
 ) {
-    webSocket("/api/${descriptor.packageName}.${descriptor.serviceName}/${methodDescriptor.methodName}") {
-        maxFrameSize = limits.maxMessageBytes.toLong()
-        try {
-            val context = contextProcessor(call.toGrpcRequestContext(descriptor, methodDescriptor))
-            val frame = incoming.receive()
-            if (frame !is Frame.Binary) throw RpcResponseException("", "WS", Codes.INVALID_ARGUMENT, "Expected binary RPC request")
-            val request = decodeRequest(frame.readBytes(), limits, methodDescriptor.requestParser)
-            (methodDescriptor.handler as ServerMethod.ServerStreaming).handler.invoke(server, context, request)
-                .takeWhile { it !is StreamControlEvent.Close<*> }
-                .collect { event ->
-                    val outStream = ProtobufOutputStream(limits = ProtobufOutputLimits(limits.maxMessageBytes, limits.maxDepth, limits.maxWork))
+    // Select the protocol a client offers, since browsers fail the handshake otherwise, while
+    // retaining peers that offer none.
+    for (protocol in listOf(RPC_STREAM_PROTOCOL, null)) {
+        webSocket("/api/${descriptor.packageName}.${descriptor.serviceName}/${methodDescriptor.methodName}", protocol) {
+            maxFrameSize = limits.maxMessageBytes.toLong()
+            try {
+                val context = contextProcessor(call.toGrpcRequestContext(descriptor, methodDescriptor))
+                val frame = incoming.receive()
+                if (frame !is Frame.Binary) throw RpcResponseException("", "WS", Codes.INVALID_ARGUMENT, "Expected binary RPC request")
+                val request = decodeRequest(frame.readBytes(), limits, methodDescriptor.requestParser)
+                (methodDescriptor.handler as ServerMethod.ServerStreaming).handler.invoke(server, context, request)
+                    .takeWhile { it !is StreamControlEvent.Close<*> }
+                    .collect { event ->
+                        val outStream = ProtobufOutputStream(limits = ProtobufOutputLimits(limits.maxMessageBytes, limits.maxDepth, limits.maxWork))
 
-                    when (event) {
-                        is StreamControlEvent.Close<*> -> {
-                            close()
-                        }
-                        is StreamControlEvent.Message<*> -> {
-                            val outgoing = event.message
-
-                            outStream.write { writer ->
-                                methodDescriptor.responseSerializer.invoke(writer, outgoing)
+                        when (event) {
+                            is StreamControlEvent.Close<*> -> {
+                                close()
                             }
+                            is StreamControlEvent.Message<*> -> {
+                                val outgoing = event.message
 
-                            val outgoingBytes = outStream.toByteArray()
+                                outStream.write { writer ->
+                                    methodDescriptor.responseSerializer.invoke(writer, outgoing)
+                                }
 
-                            send(outgoingBytes)
+                                val outgoingBytes = outStream.toByteArray()
+
+                                send(outgoingBytes)
+                            }
                         }
                     }
-                }
-            close(CloseReason(CloseReason.Codes.NORMAL, ""))
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (limit: ProtobufOutputLimitException) {
-            close(reason = CloseReason(4011.toShort(), "Response exceeds encoding limits"))
-        } catch (limit: ByteArrayLimitException) {
-            close(reason = CloseReason(4011.toShort(), "Protobuf buffer exceeds byte limits"))
-        } catch (limit: ProtobufLimitException) {
-            close(reason = CloseReason(4008.toShort(), "Request exceeds decoding limits"))
-        } catch (rpcException: RpcResponseException) {
-            close(reason = CloseReason(rpcException.code.toWSCode().toShort(), safeWSReason(rpcException.errorMessage)))
-        } catch (t: Exception) {
-            call.application.log.error("RPC streaming handler failed (${call.request.path()})", t)
-            close(reason = CloseReason(Codes.INTERNAL.toWSCode().toShort(), "Internal server error"))
+                close(CloseReason(CloseReason.Codes.NORMAL, ""))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (limit: ProtobufOutputLimitException) {
+                close(reason = CloseReason(4011.toShort(), "Response exceeds encoding limits"))
+            } catch (limit: ByteArrayLimitException) {
+                close(reason = CloseReason(4011.toShort(), "Protobuf buffer exceeds byte limits"))
+            } catch (limit: ProtobufLimitException) {
+                close(reason = CloseReason(4008.toShort(), "Request exceeds decoding limits"))
+            } catch (rpcException: RpcResponseException) {
+                close(reason = CloseReason(rpcException.code.toWSCode().toShort(), safeWSReason(rpcException.errorMessage)))
+            } catch (t: Exception) {
+                call.application.log.error("RPC streaming handler failed (${call.request.path()})", t)
+                close(reason = CloseReason(Codes.INTERNAL.toWSCode().toShort(), "Internal server error"))
+            }
         }
     }
 }
