@@ -7,7 +7,7 @@ jobs:
     uses: ./.github/workflows/gradle.yml
   publish:
     name: Publish to Maven Central
-    runs-on: macos-14
+    runs-on: macos-latest
     steps:
     - uses: actions/checkout@v4
     - name: Set up JDK 17
