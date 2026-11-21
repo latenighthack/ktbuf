@@ -13,11 +13,26 @@ import java.io.IOException
 
 @OptIn(ExperimentalCoroutinesApi::class)
 actual class HttpRpcClient actual constructor(private val serverPath: String, private val useApiGateway: Boolean) : RpcClient {
+    private var callTimeoutMillis: Long? = null
+    actual constructor(serverPath: String, useApiGateway: Boolean, callTimeoutMillis: Long) : this(serverPath, useApiGateway) {
+        require(callTimeoutMillis > 0) { "Call timeout must be positive" }
+        this.callTimeoutMillis = callTimeoutMillis
+    }
     private val lifecycle = com.latenighthack.ktbuf.net.RpcClientLifecycle()
     actual fun close() = lifecycle.close()
     actual suspend fun closeAndJoin() = lifecycle.closeAndJoin()
 
     private val client: OkHttpClient = defaultOkHttpClient
+    // Derived clients share the default connection pool and dispatcher; only unary timing differs.
+    private val unaryClient: OkHttpClient by lazy {
+        callTimeoutMillis?.let { timeout ->
+            client.newBuilder()
+                .readTimeout(timeout, java.util.concurrent.TimeUnit.MILLISECONDS)
+                .writeTimeout(timeout, java.util.concurrent.TimeUnit.MILLISECONDS)
+                .callTimeout(timeout, java.util.concurrent.TimeUnit.MILLISECONDS)
+                .build()
+        } ?: client
+    }
 
     actual override suspend fun unaryCall(
         method: RpcMethodSpecifier,
@@ -46,7 +61,7 @@ actual class HttpRpcClient actual constructor(private val serverPath: String, pr
                 ))
                 .post(request.toRequestBody("application/proto".toMediaType()))
                 .build()
-            val call = client.newCall(unaryRequest)
+            val call = unaryClient.newCall(unaryRequest)
 
             call.enqueue(object : Callback {
                 override fun onResponse(call: Call, response: Response) {

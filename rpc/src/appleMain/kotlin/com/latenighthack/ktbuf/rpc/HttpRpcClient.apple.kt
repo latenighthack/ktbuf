@@ -65,6 +65,11 @@ private val mainDispatcher = MainQueueDispatcher()
 
 @OptIn(ExperimentalForeignApi::class, BetaInteropApi::class)
 actual class HttpRpcClient actual constructor(private val serverPath: String, private val useApiGateway: Boolean) : RpcClient {
+    private var callTimeoutMillis: Long? = null
+    actual constructor(serverPath: String, useApiGateway: Boolean, callTimeoutMillis: Long) : this(serverPath, useApiGateway) {
+        require(callTimeoutMillis > 0) { "Call timeout must be positive" }
+        this.callTimeoutMillis = callTimeoutMillis
+    }
     private val lifecycle = com.latenighthack.ktbuf.net.RpcClientLifecycle()
     actual fun close() = lifecycle.close()
     actual suspend fun closeAndJoin() = lifecycle.closeAndJoin()
@@ -72,7 +77,7 @@ actual class HttpRpcClient actual constructor(private val serverPath: String, pr
     actual override suspend fun unaryCall(method: RpcMethodSpecifier, headers: Map<String,String>, request: ByteArray): RpcResponse = lifecycle.call {
         val base = rpcHttpBaseUrl(serverPath)
         val url = if (useApiGateway) method.toApiGatewayPath(base) else method.toPath(base)
-        performNativeHttpRequest(url, "POST", request, mapOf("Content-Type" to "application/proto") + headers)
+        performNativeHttpRequest(url, "POST", request, mapOf("Content-Type" to "application/proto") + headers, callTimeoutMillis)
     }
 
     actual override suspend fun serverStreamingCall(method: RpcMethodSpecifier, block: suspend RpcServerStream.() -> Unit, readyCallback: () -> Unit) =

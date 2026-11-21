@@ -11,6 +11,11 @@ import org.w3c.dom.WebSocket
 val isNode: Boolean = js("typeof process !== 'undefined' && process.versions != null && process.versions.node != null") as Boolean
 
 actual class HttpRpcClient actual constructor(private val serverPath: String, private val useApiGateway: Boolean) : RpcClient {
+    private var callTimeoutMillis: Long? = null
+    actual constructor(serverPath: String, useApiGateway: Boolean, callTimeoutMillis: Long) : this(serverPath, useApiGateway) {
+        require(callTimeoutMillis > 0) { "Call timeout must be positive" }
+        this.callTimeoutMillis = callTimeoutMillis
+    }
     private val lifecycle = com.latenighthack.ktbuf.net.RpcClientLifecycle()
     actual fun close() = lifecycle.close()
     actual suspend fun closeAndJoin() = lifecycle.closeAndJoin()
@@ -21,7 +26,14 @@ actual class HttpRpcClient actual constructor(private val serverPath: String, pr
         request: ByteArray
     ): RpcResponse = lifecycle.call {
         val base = rpcHttpBaseUrl(serverPath)
-        performJsHttpRequest(if (useApiGateway) method.toApiGatewayPath(base) else method.toPath(base), "POST", request, mapOf("Content-Type" to "application/proto") + headers)
+        val path = if (useApiGateway) method.toApiGatewayPath(base) else method.toPath(base)
+        val perform: suspend () -> RpcResponse = {
+            performJsHttpRequest(path, "POST", request, mapOf("Content-Type" to "application/proto") + headers)
+        }
+        // Fetch has no deadline of its own; an elapsed deadline is a status, not cancellation.
+        val timeout = callTimeoutMillis ?: return@call perform()
+        withTimeoutOrNull(timeout) { perform() }
+            ?: throw RpcResponseException(method.toPath(""), "POST", Codes.DEADLINE_EXCEEDED, "Call exceeded ${timeout} ms")
     }
 
     private class WebSocketServerStream(private val socket: WebSocket) : RpcServerStream {

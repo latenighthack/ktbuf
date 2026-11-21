@@ -10,6 +10,9 @@ import com.latenighthack.ktbuf.net.RpcServerStream
 
 @Suppress("EXPECT_ACTUAL_CLASSIFIERS_ARE_IN_BETA_WARNING")
 public actual class HttpRpcClient actual constructor(serverPath: String, useApiGateway: Boolean) : RpcClient {
+    /** Linux has no built-in transport; the timeout is accepted for a uniform API. */
+    actual constructor(serverPath: String, useApiGateway: Boolean, @Suppress("UNUSED_PARAMETER") callTimeoutMillis: Long) :
+        this(serverPath, useApiGateway)
     private val lifecycle = com.latenighthack.ktbuf.net.RpcClientLifecycle()
     actual fun close() = lifecycle.close()
     actual suspend fun closeAndJoin() = lifecycle.closeAndJoin()

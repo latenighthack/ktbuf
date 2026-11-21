@@ -15,10 +15,12 @@ internal fun NSError.rpcFailure(url: String, method: String, response: NSURLResp
     return RpcResponseException(url, method, status?.code ?: nativeTransportCode(domain, code), status?.message ?: message, NativeTransportException(domain, code, message))
 }
 
-internal suspend fun performNativeHttpRequest(url: String, method: String, bytes: ByteArray, headers: Map<String,String>): RpcResponse = suspendCancellableCoroutine { continuation ->
+internal suspend fun performNativeHttpRequest(url: String, method: String, bytes: ByteArray, headers: Map<String,String>,
+    timeoutMillis: Long? = null): RpcResponse = suspendCancellableCoroutine { continuation ->
     val nativeUrl = requireNotNull(NSURL.URLWithString(url)) { "Invalid HTTP URL" }
     val request = NSMutableURLRequest.requestWithURL(nativeUrl).apply {
         HTTPMethod = method.uppercase()
+        timeoutMillis?.let { setTimeoutInterval(it / 1000.0) }
         headers.forEach { (name,value) -> setValue(value, forHTTPHeaderField = name) }
         if (method.uppercase() !in listOf("GET", "HEAD")) HTTPBody = bytes.toNSData()
     }
