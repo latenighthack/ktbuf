@@ -21,6 +21,9 @@ abstract class GenerateKotlinProtos extends DefaultTask {
     @Input abstract Property<Boolean> getWktHelpers()
     @Input abstract Property<String> getExpectedProtocVersion()
     @Input abstract Property<String> getExpectedGeneratorVersion()
+    // Released tag of the pinned revision. A module install of a tagged commit reports the tag, not the revision;
+    // tagged module versions are immutable (module proxy and checksum database), so the tag identifies the revision.
+    @Input abstract Property<String> getExpectedGeneratorTag()
     @Input abstract Property<Boolean> getCustomProtoc()
     @Input abstract Property<Boolean> getCustomGenerator()
     @OutputDirectory abstract DirectoryProperty getGeneratedDirectory()
@@ -56,7 +59,7 @@ abstract class GenerateKotlinProtos extends DefaultTask {
             String expected = expectedGeneratorVersion.get()
             def revisionMatcher = metadata =~ /(?m)^\s*build\s+vcs.revision=(\S+)/
             String revision = revisionMatcher.find() ? revisionMatcher.group(1) : ''
-            boolean matches = expected ==~ /[0-9a-f]{40}/ ? (version.endsWith('-' + expected.take(12)) || (revision == expected && !metadata.contains('vcs.modified=true'))) : version == expected
+            boolean matches = expected ==~ /[0-9a-f]{40}/ ? (version.endsWith('-' + expected.take(12)) || (revision == expected && !metadata.contains('vcs.modified=true')) || (expectedGeneratorTag.get() != '' && version == expectedGeneratorTag.get())) : version == expected
             if (!matches) throw new GradleException("Expected protoc-gen-kt ${expectedGeneratorVersion.get()}, found ${version}. Install with go install latenighthack.com/protoc-gen-kt@${expectedGeneratorVersion.get()} or use -PprotocGenKtPath=/absolute/path for an explicit workspace override")
         }
         logger.lifecycle("Generation tools: ${protocVersion} sha256=${sha256(protoc)}; protoc-gen-kt sha256=${sha256(generator)}")
@@ -119,6 +122,7 @@ tasks.register('generateProtoKotlin', GenerateKotlinProtos) {
     generatorExecutable.set(layout.file(tool('protoc-gen-kt', 'protocGenKtPath')))
     expectedProtocVersion.set(pins.getProperty('protoc'))
     expectedGeneratorVersion.set(pins.getProperty('protocGenKt'))
+    expectedGeneratorTag.set(pins.getProperty('protocGenKtTag', ''))
     customProtoc.set(providers.gradleProperty('protocPath').isPresent())
     customGenerator.set(providers.gradleProperty('protocGenKtPath').isPresent())
 }

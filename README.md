@@ -100,7 +100,8 @@ exact versions used by this repository are pinned in `gradle/protobuf-tools.prop
 
 ```properties
 protoc=34.1
-protocGenKt=088118bc634c03907ad30185e321de8cb8cc98db
+protocGenKt=37bc8004b83c5731df1546853b90520028ff58b9
+protocGenKtTag=v0.2.0
 ```
 
 ### Installing the tools
@@ -110,7 +111,7 @@ protocGenKt=088118bc634c03907ad30185e321de8cb8cc98db
 protoc --version   # libprotoc 34.1
 
 # protoc-gen-kt: install the pinned revision onto your PATH
-go install latenighthack.com/protoc-gen-kt@088118bc634c03907ad30185e321de8cb8cc98db
+go install latenighthack.com/protoc-gen-kt@37bc8004b83c5731df1546853b90520028ff58b9   # reports v0.2.0
 ```
 
 ### Running it directly
