@@ -14,7 +14,33 @@ data class ProtobufLimits(
 
 class ProtobufLimitException(message: String) : IllegalArgumentException(message)
 
-private class ReadBudget(val limits: ProtobufLimits) {
+/**
+ * Decoding options. [Default] preserves the lenient behaviour (unknown fields are kept in
+ * `unknownFields`); [Strict] rejects unknown fields at any depth and unknown enum values.
+ */
+data class ProtobufDecodeOptions(
+    val limits: ProtobufLimits = ProtobufLimits(),
+    val rejectUnknownFields: Boolean = false,
+    val rejectUnknownEnumValues: Boolean = false
+) {
+    companion object {
+        val Default = ProtobufDecodeOptions()
+        val Strict = ProtobufDecodeOptions(rejectUnknownFields = true, rejectUnknownEnumValues = true)
+    }
+}
+
+/** Thrown by strict decoding when an unknown field or unknown enum value is encountered. */
+class ProtobufStrictDecodeException(
+    message: String,
+    val fieldNumber: Int,
+    val depth: Int
+) : IllegalArgumentException(message)
+
+private class ReadBudget(
+    val limits: ProtobufLimits,
+    val rejectUnknownFields: Boolean = false,
+    val rejectUnknownEnumValues: Boolean = false
+) {
     private var remaining = limits.maxWork
     fun account(units: Long) {
         require(units >= 0) { "Negative decoding work" }
@@ -29,6 +55,24 @@ interface ProtobufReader {
     /** Wire type of the last tag. Custom readers must implement this for generated decoders. */
     val currentWireType: UInt
         get() = throw UnsupportedOperationException("This reader does not report protobuf wire types")
+
+    /** True when unknown fields must be rejected rather than preserved. Inherited by nested readers. */
+    val rejectUnknownFields: Boolean
+        get() = false
+
+    /** True when unknown enum values must be rejected. Inherited by nested readers. */
+    val rejectUnknownEnumValues: Boolean
+        get() = false
+
+    /**
+     * Called by generated decoders when an enum value has no declared constant. Throws
+     * [ProtobufStrictDecodeException] when [rejectUnknownEnumValues] is set; otherwise a no-op.
+     */
+    fun rejectUnknownEnum(fieldNumber: Int, value: Int) {
+        if (rejectUnknownEnumValues) {
+            throw ProtobufStrictDecodeException("Unknown enum value $value for field $fieldNumber", fieldNumber, 0)
+        }
+    }
 
     /** Accounts additional copying work performed by generated message merges. */
     fun accountWork(units: Long) { require(units >= 0) }
@@ -80,7 +124,22 @@ class ScopedProtobufReader private constructor(
     constructor(input: LinkedByteArray, limits: ProtobufLimits = ProtobufLimits()) : this(input, ReadBudget(limits), 0) {
         if (input.size > limits.maxMessageBytes) throw ProtobufLimitException("Protobuf message byte limit exceeded")
     }
+    constructor(input: LinkedByteArray, options: ProtobufDecodeOptions) : this(
+        input, ReadBudget(options.limits, options.rejectUnknownFields, options.rejectUnknownEnumValues), 0
+    ) {
+        if (input.size > options.limits.maxMessageBytes) throw ProtobufLimitException("Protobuf message byte limit exceeded")
+    }
     override fun accountWork(units: Long) = budget.account(units)
+
+    override val rejectUnknownFields: Boolean get() = budget.rejectUnknownFields
+
+    override val rejectUnknownEnumValues: Boolean get() = budget.rejectUnknownEnumValues
+
+    override fun rejectUnknownEnum(fieldNumber: Int, value: Int) {
+        if (budget.rejectUnknownEnumValues) {
+            throw ProtobufStrictDecodeException("Unknown enum value $value for field $fieldNumber at depth $depth", fieldNumber, depth)
+        }
+    }
 
     private val tempBuffer = ByteArray(8)
 
@@ -117,6 +176,12 @@ class ScopedProtobufReader private constructor(
     }
 
     override fun skipField(): ByteArray {
+        if (budget.rejectUnknownFields) {
+            throw ProtobufStrictDecodeException(
+                "Unknown or mismatched field $currentFieldNumber (wire type $currentWireType) at depth $depth",
+                currentFieldNumber, depth
+            )
+        }
         val result = MutableLinkedByteArray(32, maxSize = budget.limits.maxMessageBytes)
         skipFieldInto(ScopedProtobufWriter(result, ProtobufOutputLimits(budget.limits.maxMessageBytes, budget.limits.maxDepth, budget.limits.maxWork)), 0)
         return result.toByteArray()
@@ -272,6 +337,12 @@ class ProtobufInputStream(
     private val bufferSize: Int = 2024,
     private val limits: ProtobufLimits = ProtobufLimits()
 ) {
+    private var options: ProtobufDecodeOptions = ProtobufDecodeOptions(limits)
+
+    constructor(options: ProtobufDecodeOptions, bufferSize: Int = 2024) : this(bufferSize, options.limits) {
+        this.options = options
+    }
+
     private val input = MutableLinkedByteArray(minOf(bufferSize, limits.maxMessageBytes), maxSize = limits.maxMessageBytes)
     private var consumed = 0
 
@@ -289,7 +360,7 @@ class ProtobufInputStream(
 
     fun <T> read(builder: (ProtobufReader) -> T): T {
         val before = input.size
-        try { return builder(ScopedProtobufReader(input, limits)) }
+        try { return builder(ScopedProtobufReader(input, options)) }
         finally {
             consumed += before - input.size
             if (input.size == 0) { input.clear(); consumed = 0 }

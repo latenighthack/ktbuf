@@ -86,3 +86,12 @@ message MapHolder {
     map<bool, AllTypes.Kind> enums = 3;
     map<string, bytes> blobs = 4;
 }
+
+// Enum shapes used by the strict decoding tests (repeated/packed and oneof enums).
+message EnumShapes {
+    repeated AllTypes.Kind kinds = 1;
+    oneof pick {
+        AllTypes.Kind p_kind = 2;
+        string p_str = 3;
+    }
+}
