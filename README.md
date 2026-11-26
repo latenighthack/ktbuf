@@ -7,6 +7,10 @@ KtBuf is a Kotlin Multiplatform protocol-buffers toolkit. It provides:
 - **An RPC client** (`ktbuf-rpc`) that sends unary calls over HTTP and streaming calls over WebSockets on every supported platform.
 - **A Ktor-based RPC server** (`ktbuf-server`) that serves generated services on the backend.
 - **Byte-level patching** of encoded messages (`ktbuf-patch`) and **test utilities** (`ktbuf-test`).
+- **Opt-in strictness for signed or security-sensitive data:** strict decoding that rejects unknown fields and enum
+  values at any depth, deterministic encoding that matches Go byte for byte, and `buf.validate` validators generated
+  into the optional `ktbuf-validate` module.
+- **Structured errors:** `google.rpc.Status` details (such as `ErrorInfo`) carried on HTTP and WebSocket failures.
 
 > **KtBuf is not gRPC.** It reuses gRPC's status-code numbers and `grpc-status` header name, but it has its own simple
 > HTTP/1.1 + WebSocket protocol. A KtBuf client cannot call a standard gRPC server, and a gRPC client cannot call a
@@ -39,8 +43,8 @@ All artifacts are published to Maven Central under the group `com.latenighthack.
 
 | Artifact | Kind | Contents |
 | --- | --- | --- |
-| `ktbuf-library` | Kotlin Multiplatform | Wire codec (`ProtobufReader` / `ProtobufWriter`), byte buffers, Base64URL, `RpcClient` interfaces, the `GrpcService` stub base class, status codes. |
-| `ktbuf-rpc` | Kotlin Multiplatform | `HttpRpcClient` (HTTP + WebSocket transport), `PlatformHttpClient`, retry/backoff helpers. |
+| `ktbuf-library` | Kotlin Multiplatform | Wire codec (`ProtobufReader` / `ProtobufWriter`) with strict-decode and deterministic-encode options, byte buffers, Base64URL, `RpcClient` interfaces, the `GrpcService` stub base class, status codes, and `google.rpc.Status` / `Any` / `ErrorInfo` (`com.latenighthack.ktbuf.wkt`). |
+| `ktbuf-rpc` | Kotlin Multiplatform | `HttpRpcClient` (HTTP + WebSocket transport, status details, single-use stream tickets), `PlatformHttpClient`, retry/backoff helpers. |
 | `ktbuf-patch` | Kotlin Multiplatform | Field-path edits applied directly to encoded bytes. |
 | `ktbuf-validate` | Kotlin Multiplatform | Runtime for generated `buf.validate` code (`Violation`, `ProtoValidationException`, `ValidationClock`). Only needed when generating with `validate=true`; see [Optional validation](#optional-validation-bufvalidate). |
 | `ktbuf-server` | JVM (JDK 17) | Ktor routing for generated services: `serveAll`, `runServer`, `defaultServer`. |
@@ -82,7 +86,7 @@ All multiplatform modules target `jvm`, `androidTarget`, `js` (browser and Node)
 | JVM | OkHttp (one shared process-wide `OkHttpClient`) | OkHttp WebSocket |
 | Android | OkHttp (same as JVM) | OkHttp WebSocket |
 | iOS / macOS | `NSURLSession.sharedSession` | `NSURLSessionWebSocketTask`, one session per call |
-| JS (browser) | `XMLHttpRequest` | Browser `WebSocket`. **Custom handshake headers are not possible** and fail with `UNIMPLEMENTED`. |
+| JS (browser) | `XMLHttpRequest` | Browser `WebSocket`. **Custom handshake headers are not possible** and fail with `UNIMPLEMENTED`; use a [connection ticket](#connection-tickets) instead. Details of a rejected handshake are not readable. |
 | JS (Node) | `fetch` + `AbortController` | npm [`ws`](https://www.npmjs.com/package/ws) |
 | Linux | Fails with `UNIMPLEMENTED` | Fails with `UNIMPLEMENTED` |
 
@@ -127,6 +131,17 @@ protoc \
 For each `foo.proto` the plugin writes `foo.data.kt`, `foo.builder.kt`, `foo.encoder.kt` and `foo.decoder.kt`. When the
 file declares services it also writes `foo.service.kt` (client stub) and `foo.server.kt` (server interface).
 
+Plugin parameters go in `--kt_opt`, comma-separated. Both are off by default, and any other parameter is an error:
+
+| Parameter | Effect |
+| --- | --- |
+| `validate=true` | Also writes `foo.validate.kt` from `buf.validate` rules. See [Optional validation](#optional-validation-bufvalidate). |
+| `wkt_helpers=true` | Also writes `timestamp.wkt.kt` / `duration.wkt.kt` helpers. See [Well-known types](#well-known-types-timestamp-and-duration). |
+
+```bash
+protoc --plugin=protoc-gen-kt=... --kt_out=out --kt_opt=validate=true,wkt_helpers=true -I proto proto/*.proto
+```
+
 ### Gradle integration (this repository)
 
 Modules in this repository use the shared script `gradle/protobuf-codegen.gradle`. It registers a cacheable
@@ -159,8 +174,9 @@ kotlin {
 | `-PprotoSourceDir=...` / `-PprotoOutputDir=...` | Override the source and output directories. |
 
 Per-project `extra[...]` settings (set before applying the script): `protobufSourceDir` (required), `protobufValidate`
-(default `false`; passes `--kt_opt=validate=true`, see below) and `protobufIncludeDirs` (a list of directories searched
-for imports but never generated, merged with `-PprotoIncludeDirs`). All of them are task inputs.
+(default `false`; passes `validate=true`, see below), `protobufWktHelpers` (default `false`; passes `wkt_helpers=true`)
+and `protobufIncludeDirs` (a list of directories searched for imports but never generated, merged with
+`-PprotoIncludeDirs`). All of them are task inputs.
 
 Executable contents and every configured schema import are task inputs, so changing the compiler, the generator or an
 imported `.proto` invalidates the cached output.
@@ -185,6 +201,8 @@ Helpers are opt-in: with the generator parameter `wkt_helpers=true` (`--kt_opt=w
 - `option java_package` sets the Kotlin package of the generated code.
 - Scalars, strings, bytes, enums, nested messages, `repeated` fields (numeric fields are packed), `map<K, V>`, `oneof`
   and services with all four call shapes.
+- Every message gets strict decoding (`Foo.decodeStrict`, `Foo.parseFrom(bytes, options)`) and deterministic encoding
+  (`toDeterministicByteArray()`, `toByteArray(options)`). See [Encoding and parsing](#encoding-and-parsing).
 - There is **no JSON** encoding. KtBuf only reads and writes the binary wire format.
 
 ### Optional validation (buf.validate)
@@ -923,7 +941,7 @@ This section specifies exactly what crosses the network. A minimal reference pee
 | Transport | HTTP/1.1 `POST` | WebSocket | WebSocket | WebSocket |
 | Requests | 1 (request body) | 1 binary frame | N binary frames + end marker | N binary frames + end marker |
 | Responses | 1 (response body) | N binary frames | 1 binary frame | N binary frames |
-| Status | HTTP status + `grpc-status` | close code | close code | close code |
+| Status | HTTP status + `grpc-status` (+ `grpc-status-details-bin`) | close code (+ status marker frame) | close code (+ status marker frame) | close code (+ status marker frame) |
 
 Every message is the plain protobuf encoding of the request or response type: no length prefix, no compression flag,
 no envelope.
@@ -937,7 +955,8 @@ no envelope.
 Example: `https://api.example.com/api/conformance.v1.Conformance/Unary`.
 
 Path segments and query parameters are percent-encoded. Only `A-Z a-z 0-9 - . _ ~` are left as is. Query parameters come
-from `RpcMethodSpecifier.additionalParameters`.
+from `RpcMethodSpecifier.additionalParameters`. A WebSocket handshake may also carry a single-use connection ticket
+(`ktbuf-ticket` by default) from a `StreamTicketProvider`; unary URLs never do.
 
 **API Gateway style** (`HttpRpcClient(url, useApiGateway = true)`) flattens the path into one segment, for gateways that
 route on a single path component:
@@ -1144,10 +1163,12 @@ The protocol is simple enough to implement anywhere protobuf and WebSockets are 
 
 1. Encode the request with any standard protobuf library.
 2. **Unary:** `POST` the bytes to `/api/{package}.{Service}/{Method}`. Treat `2xx` as success with a protobuf body;
-   otherwise read `grpc-status` and the text body.
-3. **Streaming:** open a WebSocket to the same path with subprotocol `ktbuf.stream.v1` (servers must select it). Send each request as one binary
-   frame, send the text frame `ktbuf.requests.end` when you are done sending, read binary frames until the socket
-   closes, then map the close code (`1000` = OK, `4000 + n` = error `n`).
+   otherwise read `grpc-status` and the text body, and optionally `grpc-status-details-bin` (base64 `google.rpc.Status`).
+3. **Streaming:** open a WebSocket to the same path offering subprotocol `ktbuf.stream.v1` (servers must select it), and
+   also `ktbuf.status-details.v1` if you can read status markers. Send each request as one binary frame, send the text
+   frame `ktbuf.requests.end` when you are done sending, read binary frames until the socket closes, then map the close
+   code (`1000` = OK, `4000 + n` = error `n`). A single `ktbuf.status:<base64 Status>` text frame may precede an error
+   close if you offered `ktbuf.status-details.v1`.
 
 ---
 
@@ -1161,7 +1182,7 @@ like `GrpcService` and `GrpcRequestContext`), but **not its wire protocol**.
 | HTTP version | HTTP/2 required | HTTP/1.1 (or anything that can carry a POST and a WebSocket) |
 | Content type | `application/grpc[+proto]` | `application/proto` |
 | Message framing | 5-byte prefix (compressed flag + length) | None: the body or WebSocket frame is the message |
-| Status | `grpc-status` / `grpc-message` in HTTP/2 trailers | `grpc-status` header and HTTP status (unary); WebSocket close code (streaming) |
+| Status | `grpc-status` / `grpc-message` / `grpc-status-details-bin` in HTTP/2 trailers | `grpc-status` and `grpc-status-details-bin` headers plus HTTP status (unary); WebSocket close code plus optional status marker frame (streaming) |
 | Streaming | HTTP/2 streams | One WebSocket per call |
 | Deadlines | `grpc-timeout` header | None on the wire; client-side coroutine timeouts |
 | Metadata | Headers and trailers | Request headers (or the handshake); unary response headers |
@@ -1263,9 +1284,9 @@ val updated = RootMessage.fromByteArray(original.toByteArray().applyChanges(patc
 | `validate/` | Runtime for generated `buf.validate` code, `ktbuf-validate` (published). |
 | `server/` | Ktor server (published). |
 | `test/` | Test helpers (published). |
-| `conformance/` | Unpublished. Generated code from `conformance.proto`, checked against wire goldens on every target. |
+| `conformance/` | Unpublished. Generated code from the conformance, deterministic, validation and well-known-type protos, checked against Python and Go goldens on every target. |
 | `android-consumer/` | Unpublished Android app that checks the published API compiles and packages at `minSdk` 24. |
-| `tools/` | Python scripts that regenerate the golden byte fixtures using the reference protobuf runtime. |
+| `tools/` | Python scripts that regenerate the golden byte fixtures using the reference protobuf runtime (see `tools/README.md`). |
 | `tools/go-goldens/` | Go module that generates the deterministic-encoding and `google.rpc.Status` goldens with Go's protobuf. |
 | `tools/protovalidate-goldens/` | Go module that generates the `buf.validate` goldens with Go protovalidate. |
 | `scripts/` | Validation scripts used by CI. |
@@ -1278,7 +1299,8 @@ Code generation needs the pinned `protoc` and `protoc-gen-kt` on `PATH` (see [Co
 ```bash
 ./gradlew jvmTest                         # all JVM tests
 ./gradlew :server:test                    # end-to-end HTTP/WebSocket tests against a real Ktor server
-./gradlew :conformance:jvmTest            # generated code vs. wire goldens
+./gradlew :conformance:jvmTest            # generated code vs. wire, deterministic and protovalidate goldens
+./gradlew :validate:jvmTest               # ktbuf-validate runtime
 ./gradlew :rpc:jsBrowserTest jsNodeTest   # JavaScript
 ./gradlew linuxX64Test macosArm64Test iosSimulatorArm64Test
 ./gradlew :android-consumer:assembleDebug
@@ -1286,8 +1308,13 @@ Code generation needs the pinned `protoc` and `protoc-gen-kt` on `PATH` (see [Co
 
 ### Generator development
 
-The generator pin identifies the reviewed source revision. Its commits and the runtime commits must both be available
-before running remote validation; workspace overrides allow local paired verification before any push.
+The generator pin `protocGenKt` identifies the reviewed source revision (a full commit SHA, enforced by
+`scripts/test-validation-gates.py`). Its commits and the runtime commits must both be available before running remote
+validation; workspace overrides allow local paired verification before any push.
+
+When the pinned revision is also a tagged protoc-gen-kt release, `go install …@<sha>` reports the tag (for example
+`v0.2.0`) instead of a pseudo-version. Set `protocGenKtTag` to that tag so the generation task's version check accepts
+it; tagged module versions are immutable through the Go module proxy and checksum database.
 
 For paired generator development, build `protoc-gen-kt` in its separate checkout and pass
 `-PprotocGenKtPath=/absolute/path/protoc-gen-kt`. Generation stages output before replacing previously successful
@@ -1308,12 +1335,13 @@ python3 scripts/test-codegen-inputs.py --plugin /absolute/path/protoc-gen-kt
 Version and group are set in the root `build.gradle.kts` (`com.latenighthack.ktbuf`). Publishing
 uses the `com.vanniktech.maven.publish` plugin against the Maven Central portal.
 
-1. Bump `version` in `build.gradle.kts` and merge to `main`. The **Runtime and generated consumers** workflow
+1. Bump `version` in `build.gradle.kts`, update the dependency snippets in this README, and merge to `main`. If the
+   generator pin changed, push the protoc-gen-kt commit (and tag it) first, and update `protocGenKtTag` if tagged. The **Runtime and generated consumers** workflow
    (`.github/workflows/gradle.yml`) runs on every push and pull request. It:
    - checks that CI and release still include every required test target (`scripts/test-validation-gates.py`);
    - runs the runtime, patch and transport tests on JVM, Android, JS, Linux, macOS and iOS;
    - runs the generator regression (`scripts/validate-generator.sh`) and the code-generation cache regression.
-2. Push a tag `v<version>` (e.g. `v1.1.15`). `.github/workflows/release.yml`:
+2. Push a tag `v<version>` (e.g. `v1.2.0`). `.github/workflows/release.yml`:
    - reruns the full validation workflow;
    - checks that the tag matches the project version;
    - publishes `ktbuf-library`, `ktbuf-validate`, `ktbuf-rpc`, `ktbuf-patch`, `ktbuf-server` and `ktbuf-test` with
