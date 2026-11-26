@@ -73,17 +73,21 @@ dependencies {
     generatorConsumer(libs.kotlinx.coroutines.core)
 }
 tasks.register("writeGeneratorClasspaths") {
-    dependsOn(":library:jvmJar")
+    dependsOn(":library:jvmJar", ":validate:jvmJar")
     val runtimeJar = project(":library").layout.buildDirectory.file("libs/library-jvm-${project.version}.jar")
+    // Generated validate=true consumers also compile against the optional validation runtime.
+    val validateJar = project(":validate").layout.buildDirectory.file("libs/validate-jvm-${project.version}.jar")
     val output = layout.buildDirectory.file("generator-classpaths.json")
-    inputs.files(generatorCompiler, generatorConsumer, runtimeJar)
+    inputs.files(generatorCompiler, generatorConsumer, runtimeJar, validateJar)
     outputs.file(output)
     doLast {
         val runtime = runtimeJar.get().asFile
         check(runtime.isFile) { "Runtime JAR is missing: $runtime" }
+        val validation = validateJar.get().asFile
+        check(validation.isFile) { "Validation runtime JAR is missing: $validation" }
         val paths = mapOf(
             "compiler" to generatorCompiler.asPath,
-            "consumer" to (generatorConsumer.asPath + File.pathSeparator + runtime.absolutePath)
+            "consumer" to (generatorConsumer.asPath + File.pathSeparator + runtime.absolutePath + File.pathSeparator + validation.absolutePath)
         )
         output.get().asFile.apply { parentFile.mkdirs(); writeText(JsonOutput.toJson(paths)) }
     }

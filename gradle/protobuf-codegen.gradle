@@ -18,6 +18,7 @@ abstract class GenerateKotlinProtos extends DefaultTask {
     abstract RegularFileProperty getGeneratorExecutable()
     @Input abstract ListProperty<String> getIncludeDirectories()
     @Input abstract Property<Boolean> getValidate()
+    @Input abstract Property<Boolean> getWktHelpers()
     @Input abstract Property<String> getExpectedProtocVersion()
     @Input abstract Property<String> getExpectedGeneratorVersion()
     @Input abstract Property<Boolean> getCustomProtoc()
@@ -67,7 +68,11 @@ abstract class GenerateKotlinProtos extends DefaultTask {
         File staged = new File(temporaryDir, 'generated')
         staged.deleteDir(); staged.mkdirs()
         def arguments = [protoc.absolutePath, "--plugin=protoc-gen-kt=${generator.absolutePath}", "--kt_out=${staged.absolutePath}", '-I', source.absolutePath]
-        if (validate.get()) arguments.add('--kt_opt=validate=true')
+        // protoc-gen-kt options are comma separated inside a single --kt_opt.
+        def generatorOptions = []
+        if (validate.get()) generatorOptions.add('validate=true')
+        if (wktHelpers.get()) generatorOptions.add('wkt_helpers=true')
+        if (!generatorOptions.isEmpty()) arguments.add('--kt_opt=' + generatorOptions.join(','))
         includeDirectories.get().each { arguments.addAll(['-I', it]) }
         arguments.addAll(schemas.collect { it.absolutePath })
         def errors = new ByteArrayOutputStream()
@@ -95,8 +100,10 @@ def tool = { String name, String property ->
 }
 // Per-project settings (set before applying this script, like protobufSourceDir):
 //   protobufValidate     = true            generate buf.validate code (protoc-gen-kt validate=true)
+//   protobufWktHelpers   = true            also write Timestamp/Duration helpers (protoc-gen-kt wkt_helpers=true; Kotlin 2.3+)
 //   protobufIncludeDirs  = ["src/protoInclude"]   directories searched for imports but never generated
 def validateEnabled = project.ext.has('protobufValidate') ? (project.ext.protobufValidate as boolean) : false
+def wktHelpersEnabled = project.ext.has('protobufWktHelpers') ? (project.ext.protobufWktHelpers as boolean) : false
 def projectIncludes = (project.ext.has('protobufIncludeDirs') ? project.ext.protobufIncludeDirs : []).collect { file(it).canonicalPath }
 def includes = providers.gradleProperty('protoIncludeDirs').map { value -> value.split(java.io.File.pathSeparator).findAll { it }.collect { file(it).canonicalPath } }.orElse([]).map { projectIncludes + it }
 tasks.register('generateProtoKotlin', GenerateKotlinProtos) {
@@ -106,6 +113,7 @@ tasks.register('generateProtoKotlin', GenerateKotlinProtos) {
     generatedDirectory.set(layout.dir(providers.gradleProperty('protoOutputDir').map { file(it) }.orElse(layout.buildDirectory.dir('generated/proto/kotlin').map { it.asFile })))
     includeDirectories.set(includes)
     validate.set(validateEnabled)
+    wktHelpers.set(wktHelpersEnabled)
     importedSchemas.from(includes.map { paths -> paths.collect { fileTree(it) { include '**/*.proto' } } })
     protocExecutable.set(layout.file(tool('protoc', 'protocPath')))
     generatorExecutable.set(layout.file(tool('protoc-gen-kt', 'protocGenKtPath')))

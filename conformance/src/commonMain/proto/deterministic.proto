@@ -59,3 +59,33 @@ message WithUnknown {
   map<string, int32> scores = 3;
   string name = 5;
 }
+
+// Oneof members are interleaved with plain fields in both declaration and number order.
+// protobuf-go marshals plain fields by number first, then each oneof in declaration order
+// (order.LegacyFieldOrder), so deterministic bytes are neither pure number order nor
+// ktbuf's default (oneofs first) order.
+message OneofOrder {
+  int32 plain_high = 9;
+  oneof first {
+    int32 a = 1;
+    string b = 12;
+  }
+  string plain_low = 3;
+  oneof second {
+    int32 c = 2;
+    Pip d = 15;
+  }
+  map<string, int32> m = 7;
+}
+
+// A oneof member that is itself a message containing maps, next to plain fields and a map.
+message OneofNested {
+  oneof pick {
+    int32 n = 4;
+    NestedMaps maps = 2;
+    MapValueKinds kinds = 8;
+  }
+  string tail = 6;
+  map<int32, string> by_id = 5;
+  int32 head = 3;
+}

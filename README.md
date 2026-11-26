@@ -170,10 +170,12 @@ imported `.proto` invalidates the cached output.
 `com.google.protobuf` (their `java_package`). To get them, put copies at `google/protobuf/timestamp.proto` and
 `google/protobuf/duration.proto` under your proto source directory (this repository vendors them in
 `conformance/src/commonMain/proto/google/protobuf`), or pass them to `protoc` explicitly from its `include` directory.
-For exactly those two files `protoc-gen-kt` also writes `*.wkt.kt` with `toEpochMillis`, `ofEpochMillis`,
+Helpers are opt-in: with the generator parameter `wkt_helpers=true` (`--kt_opt=wkt_helpers=true`, or
+`extra["protobufWktHelpers"] = true` before applying `gradle/protobuf-codegen.gradle`; combine with other options as
+`--kt_opt=validate=true,wkt_helpers=true`), for exactly those two files `protoc-gen-kt` also writes `*.wkt.kt` with `toEpochMillis`, `ofEpochMillis`,
 `ofEpochSeconds`, `isValid`, `toInstant`, `toProtoTimestamp`, `toKotlinDuration`, `toProtoDuration`, `ofMillis` and
-`ofSeconds`. The `kotlin.time.Instant` helpers need Kotlin 2.3.0 or newer (stable there), so
-`timestamp.wkt.kt` does not compile on older compilers.
+`ofSeconds`. Without the flag no `*.wkt.kt` is written. The `kotlin.time.Instant` helpers need Kotlin 2.3.0 or newer
+(stable there), so with the flag `timestamp.wkt.kt` does not compile on older compilers.
 
 ### What the generator supports
 
@@ -196,6 +198,11 @@ Generated code needs the `com.latenighthack.ktbuf:ktbuf-validate` module (`Viola
 (and `google/protobuf/*.proto`) on an include path only (`protobufIncludeDirs`), never in the source directory.
 `google.protobuf.Duration`/`Timestamp` rules need those two files generated too (copy them into the source directory,
 as `:conformance` does).
+
+Validation recurses into every embedded message (singular, repeated or map value) except `google.protobuf.*` well-known
+types, including messages declared in other packages or modules, by calling that message's `validateInto`. Generation
+fails closed rather than skipping them: **every module whose messages are embedded must also be generated with
+`validate=true`**, otherwise the consumer does not compile (unresolved `validateInto`).
 
 Violation `fieldPath` and `ruleId` match Go protovalidate (`items[2].owner_id`, `labels["k"]`, `string.min_len`).
 Supported: string (`const len min_len max_len len_bytes min_bytes max_bytes pattern prefix suffix contains

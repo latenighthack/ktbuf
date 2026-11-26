@@ -2682,6 +2682,7 @@ type RepeatedCases struct {
 	UniqueItems   []string               `protobuf:"bytes,14,rep,name=unique_items,json=uniqueItems,proto3" json:"unique_items,omitempty"`
 	ItemIgnore    []int32                `protobuf:"varint,15,rep,packed,name=item_ignore,json=itemIgnore,proto3" json:"item_ignore,omitempty"`
 	ItemFloats    []float64              `protobuf:"fixed64,16,rep,packed,name=item_floats,json=itemFloats,proto3" json:"item_floats,omitempty"`
+	UniqueFloats  []float32              `protobuf:"fixed32,17,rep,packed,name=unique_floats,json=uniqueFloats,proto3" json:"unique_floats,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2824,6 +2825,13 @@ func (x *RepeatedCases) GetItemIgnore() []int32 {
 func (x *RepeatedCases) GetItemFloats() []float64 {
 	if x != nil {
 		return x.ItemFloats
+	}
+	return nil
+}
+
+func (x *RepeatedCases) GetUniqueFloats() []float32 {
+	if x != nil {
+		return x.UniqueFloats
 	}
 	return nil
 }
@@ -4340,7 +4348,7 @@ const file_validation_proto_rawDesc = "" +
 	"\xbaH\a\x82\x01\x04\x18\x01\x18\x02R\x03inF\x129\n" +
 	"\bnot_in_f\x18\x04 \x01(\x0e2\x15.conformance.v1.ColorB\b\xbaH\x05\x82\x01\x02 \x03R\x06notInF\x125\n" +
 	"\x04both\x18\x05 \x01(\x0e2\x15.conformance.v1.ColorB\n" +
-	"\xbaH\a\x82\x01\x04\x10\x01 \x00R\x04both\"\xd4\x06\n" +
+	"\xbaH\a\x82\x01\x04\x10\x01 \x00R\x04both\"\x83\a\n" +
 	"\rRepeatedCases\x12(\n" +
 	"\vmin_items_f\x18\x01 \x03(\x05B\b\xbaH\x05\x92\x01\x02\b\x02R\tminItemsF\x12(\n" +
 	"\vmax_items_f\x18\x02 \x03(\x05B\b\xbaH\x05\x92\x01\x02\x10\x03R\tmaxItemsF\x12!\n" +
@@ -4366,7 +4374,8 @@ const file_validation_proto_rawDesc = "" +
 	"\vitem_ignore\x18\x0f \x03(\x05B\x0f\xbaH\f\x92\x01\t\"\a\xd8\x01\x01\x1a\x02 \x05R\n" +
 	"itemIgnore\x126\n" +
 	"\vitem_floats\x18\x10 \x03(\x01B\x15\xbaH\x12\x92\x01\x0f\"\r\x12\v@\x01)\x00\x00\x00\x00\x00\x00\xe0?R\n" +
-	"itemFloats\"\xb0\f\n" +
+	"itemFloats\x12-\n" +
+	"\runique_floats\x18\x11 \x03(\x02B\b\xbaH\x05\x92\x01\x02\x18\x01R\funiqueFloats\"\xb0\f\n" +
 	"\bMapCases\x12Q\n" +
 	"\vmin_pairs_f\x18\x01 \x03(\v2'.conformance.v1.MapCases.MinPairsFEntryB\b\xbaH\x05\x9a\x01\x02\b\x01R\tminPairsF\x12Q\n" +
 	"\vmax_pairs_f\x18\x02 \x03(\v2'.conformance.v1.MapCases.MaxPairsFEntryB\b\xbaH\x05\x9a\x01\x02\x10\x02R\tmaxPairsF\x12[\n" +

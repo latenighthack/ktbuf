@@ -13,6 +13,8 @@ plugins {
 extra["protobufSourceDir"] = "src/commonMain/proto"
 // validation.proto imports buf/validate/validate.proto, which is proto2: it is an include only.
 extra["protobufValidate"] = true
+// wkt.proto tests the Timestamp/Duration helpers, which are opt-in generator output.
+extra["protobufWktHelpers"] = true
 extra["protobufIncludeDirs"] = listOf("src/protoInclude")
 apply(from = rootProject.file("gradle/protobuf-codegen.gradle"))
 val generateProtoKotlin = tasks.named("generateProtoKotlin")

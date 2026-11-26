@@ -450,6 +450,285 @@ func (x *WithUnknown) GetName() string {
 	return ""
 }
 
+// Oneof members are interleaved with plain fields in both declaration and number order.
+// protobuf-go marshals plain fields by number first, then each oneof in declaration order
+// (order.LegacyFieldOrder), so deterministic bytes are neither pure number order nor
+// ktbuf's default (oneofs first) order.
+type OneofOrder struct {
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	PlainHigh int32                  `protobuf:"varint,9,opt,name=plain_high,json=plainHigh,proto3" json:"plain_high,omitempty"`
+	// Types that are valid to be assigned to First:
+	//
+	//	*OneofOrder_A
+	//	*OneofOrder_B
+	First    isOneofOrder_First `protobuf_oneof:"first"`
+	PlainLow string             `protobuf:"bytes,3,opt,name=plain_low,json=plainLow,proto3" json:"plain_low,omitempty"`
+	// Types that are valid to be assigned to Second:
+	//
+	//	*OneofOrder_C
+	//	*OneofOrder_D
+	Second        isOneofOrder_Second `protobuf_oneof:"second"`
+	M             map[string]int32    `protobuf:"bytes,7,rep,name=m,proto3" json:"m,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"varint,2,opt,name=value"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *OneofOrder) Reset() {
+	*x = OneofOrder{}
+	mi := &file_deterministic_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *OneofOrder) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*OneofOrder) ProtoMessage() {}
+
+func (x *OneofOrder) ProtoReflect() protoreflect.Message {
+	mi := &file_deterministic_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use OneofOrder.ProtoReflect.Descriptor instead.
+func (*OneofOrder) Descriptor() ([]byte, []int) {
+	return file_deterministic_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *OneofOrder) GetPlainHigh() int32 {
+	if x != nil {
+		return x.PlainHigh
+	}
+	return 0
+}
+
+func (x *OneofOrder) GetFirst() isOneofOrder_First {
+	if x != nil {
+		return x.First
+	}
+	return nil
+}
+
+func (x *OneofOrder) GetA() int32 {
+	if x != nil {
+		if x, ok := x.First.(*OneofOrder_A); ok {
+			return x.A
+		}
+	}
+	return 0
+}
+
+func (x *OneofOrder) GetB() string {
+	if x != nil {
+		if x, ok := x.First.(*OneofOrder_B); ok {
+			return x.B
+		}
+	}
+	return ""
+}
+
+func (x *OneofOrder) GetPlainLow() string {
+	if x != nil {
+		return x.PlainLow
+	}
+	return ""
+}
+
+func (x *OneofOrder) GetSecond() isOneofOrder_Second {
+	if x != nil {
+		return x.Second
+	}
+	return nil
+}
+
+func (x *OneofOrder) GetC() int32 {
+	if x != nil {
+		if x, ok := x.Second.(*OneofOrder_C); ok {
+			return x.C
+		}
+	}
+	return 0
+}
+
+func (x *OneofOrder) GetD() *Pip {
+	if x != nil {
+		if x, ok := x.Second.(*OneofOrder_D); ok {
+			return x.D
+		}
+	}
+	return nil
+}
+
+func (x *OneofOrder) GetM() map[string]int32 {
+	if x != nil {
+		return x.M
+	}
+	return nil
+}
+
+type isOneofOrder_First interface {
+	isOneofOrder_First()
+}
+
+type OneofOrder_A struct {
+	A int32 `protobuf:"varint,1,opt,name=a,proto3,oneof"`
+}
+
+type OneofOrder_B struct {
+	B string `protobuf:"bytes,12,opt,name=b,proto3,oneof"`
+}
+
+func (*OneofOrder_A) isOneofOrder_First() {}
+
+func (*OneofOrder_B) isOneofOrder_First() {}
+
+type isOneofOrder_Second interface {
+	isOneofOrder_Second()
+}
+
+type OneofOrder_C struct {
+	C int32 `protobuf:"varint,2,opt,name=c,proto3,oneof"`
+}
+
+type OneofOrder_D struct {
+	D *Pip `protobuf:"bytes,15,opt,name=d,proto3,oneof"`
+}
+
+func (*OneofOrder_C) isOneofOrder_Second() {}
+
+func (*OneofOrder_D) isOneofOrder_Second() {}
+
+// A oneof member that is itself a message containing maps, next to plain fields and a map.
+type OneofNested struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Types that are valid to be assigned to Pick:
+	//
+	//	*OneofNested_N
+	//	*OneofNested_Maps
+	//	*OneofNested_Kinds
+	Pick          isOneofNested_Pick `protobuf_oneof:"pick"`
+	Tail          string             `protobuf:"bytes,6,opt,name=tail,proto3" json:"tail,omitempty"`
+	ById          map[int32]string   `protobuf:"bytes,5,rep,name=by_id,json=byId,proto3" json:"by_id,omitempty" protobuf_key:"varint,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	Head          int32              `protobuf:"varint,3,opt,name=head,proto3" json:"head,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *OneofNested) Reset() {
+	*x = OneofNested{}
+	mi := &file_deterministic_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *OneofNested) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*OneofNested) ProtoMessage() {}
+
+func (x *OneofNested) ProtoReflect() protoreflect.Message {
+	mi := &file_deterministic_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use OneofNested.ProtoReflect.Descriptor instead.
+func (*OneofNested) Descriptor() ([]byte, []int) {
+	return file_deterministic_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *OneofNested) GetPick() isOneofNested_Pick {
+	if x != nil {
+		return x.Pick
+	}
+	return nil
+}
+
+func (x *OneofNested) GetN() int32 {
+	if x != nil {
+		if x, ok := x.Pick.(*OneofNested_N); ok {
+			return x.N
+		}
+	}
+	return 0
+}
+
+func (x *OneofNested) GetMaps() *NestedMaps {
+	if x != nil {
+		if x, ok := x.Pick.(*OneofNested_Maps); ok {
+			return x.Maps
+		}
+	}
+	return nil
+}
+
+func (x *OneofNested) GetKinds() *MapValueKinds {
+	if x != nil {
+		if x, ok := x.Pick.(*OneofNested_Kinds); ok {
+			return x.Kinds
+		}
+	}
+	return nil
+}
+
+func (x *OneofNested) GetTail() string {
+	if x != nil {
+		return x.Tail
+	}
+	return ""
+}
+
+func (x *OneofNested) GetById() map[int32]string {
+	if x != nil {
+		return x.ById
+	}
+	return nil
+}
+
+func (x *OneofNested) GetHead() int32 {
+	if x != nil {
+		return x.Head
+	}
+	return 0
+}
+
+type isOneofNested_Pick interface {
+	isOneofNested_Pick()
+}
+
+type OneofNested_N struct {
+	N int32 `protobuf:"varint,4,opt,name=n,proto3,oneof"`
+}
+
+type OneofNested_Maps struct {
+	Maps *NestedMaps `protobuf:"bytes,2,opt,name=maps,proto3,oneof"`
+}
+
+type OneofNested_Kinds struct {
+	Kinds *MapValueKinds `protobuf:"bytes,8,opt,name=kinds,proto3,oneof"`
+}
+
+func (*OneofNested_N) isOneofNested_Pick() {}
+
+func (*OneofNested_Maps) isOneofNested_Pick() {}
+
+func (*OneofNested_Kinds) isOneofNested_Pick() {}
+
 var File_deterministic_proto protoreflect.FileDescriptor
 
 const file_deterministic_proto_rawDesc = "" +
@@ -547,7 +826,33 @@ const file_deterministic_proto_rawDesc = "" +
 	"\x04name\x18\x05 \x01(\tR\x04name\x1a9\n" +
 	"\vScoresEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\x05R\x05value:\x028\x01*R\n" +
+	"\x05value\x18\x02 \x01(\x05R\x05value:\x028\x01\"\x97\x02\n" +
+	"\n" +
+	"OneofOrder\x12\x1d\n" +
+	"\n" +
+	"plain_high\x18\t \x01(\x05R\tplainHigh\x12\x0e\n" +
+	"\x01a\x18\x01 \x01(\x05H\x00R\x01a\x12\x0e\n" +
+	"\x01b\x18\f \x01(\tH\x00R\x01b\x12\x1b\n" +
+	"\tplain_low\x18\x03 \x01(\tR\bplainLow\x12\x0e\n" +
+	"\x01c\x18\x02 \x01(\x05H\x01R\x01c\x12#\n" +
+	"\x01d\x18\x0f \x01(\v2\x13.conformance.v1.PipH\x01R\x01d\x12/\n" +
+	"\x01m\x18\a \x03(\v2!.conformance.v1.OneofOrder.MEntryR\x01m\x1a4\n" +
+	"\x06MEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\x05R\x05value:\x028\x01B\a\n" +
+	"\x05firstB\b\n" +
+	"\x06second\"\xab\x02\n" +
+	"\vOneofNested\x12\x0e\n" +
+	"\x01n\x18\x04 \x01(\x05H\x00R\x01n\x120\n" +
+	"\x04maps\x18\x02 \x01(\v2\x1a.conformance.v1.NestedMapsH\x00R\x04maps\x125\n" +
+	"\x05kinds\x18\b \x01(\v2\x1d.conformance.v1.MapValueKindsH\x00R\x05kinds\x12\x12\n" +
+	"\x04tail\x18\x06 \x01(\tR\x04tail\x12:\n" +
+	"\x05by_id\x18\x05 \x03(\v2%.conformance.v1.OneofNested.ByIdEntryR\x04byId\x12\x12\n" +
+	"\x04head\x18\x03 \x01(\x05R\x04head\x1a7\n" +
+	"\tByIdEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\x05R\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B\x06\n" +
+	"\x04pick*R\n" +
 	"\x06Flavor\x12\x12\n" +
 	"\x0eFLAVOR_UNKNOWN\x10\x00\x12\x10\n" +
 	"\fFLAVOR_SWEET\x10\x01\x12\x0f\n" +
@@ -568,7 +873,7 @@ func file_deterministic_proto_rawDescGZIP() []byte {
 }
 
 var file_deterministic_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_deterministic_proto_msgTypes = make([]protoimpl.MessageInfo, 24)
+var file_deterministic_proto_msgTypes = make([]protoimpl.MessageInfo, 28)
 var file_deterministic_proto_goTypes = []any{
 	(Flavor)(0),           // 0: conformance.v1.Flavor
 	(*ScalarKeyMaps)(nil), // 1: conformance.v1.ScalarKeyMaps
@@ -576,56 +881,65 @@ var file_deterministic_proto_goTypes = []any{
 	(*Pip)(nil),           // 3: conformance.v1.Pip
 	(*MapValueKinds)(nil), // 4: conformance.v1.MapValueKinds
 	(*WithUnknown)(nil),   // 5: conformance.v1.WithUnknown
-	nil,                   // 6: conformance.v1.ScalarKeyMaps.ByInt32Entry
-	nil,                   // 7: conformance.v1.ScalarKeyMaps.ByInt64Entry
-	nil,                   // 8: conformance.v1.ScalarKeyMaps.ByUint32Entry
-	nil,                   // 9: conformance.v1.ScalarKeyMaps.ByUint64Entry
-	nil,                   // 10: conformance.v1.ScalarKeyMaps.BySint32Entry
-	nil,                   // 11: conformance.v1.ScalarKeyMaps.BySint64Entry
-	nil,                   // 12: conformance.v1.ScalarKeyMaps.ByFixed32Entry
-	nil,                   // 13: conformance.v1.ScalarKeyMaps.ByFixed64Entry
-	nil,                   // 14: conformance.v1.ScalarKeyMaps.BySfixed32Entry
-	nil,                   // 15: conformance.v1.ScalarKeyMaps.BySfixed64Entry
-	nil,                   // 16: conformance.v1.ScalarKeyMaps.ByBoolEntry
-	nil,                   // 17: conformance.v1.ScalarKeyMaps.ByStringEntry
-	nil,                   // 18: conformance.v1.NestedMaps.ByNameEntry
-	nil,                   // 19: conformance.v1.NestedMaps.ChildrenEntry
-	nil,                   // 20: conformance.v1.MapValueKinds.BlobsEntry
-	nil,                   // 21: conformance.v1.MapValueKinds.CountsEntry
-	nil,                   // 22: conformance.v1.MapValueKinds.FlavorsEntry
-	nil,                   // 23: conformance.v1.MapValueKinds.PipsEntry
-	nil,                   // 24: conformance.v1.WithUnknown.ScoresEntry
+	(*OneofOrder)(nil),    // 6: conformance.v1.OneofOrder
+	(*OneofNested)(nil),   // 7: conformance.v1.OneofNested
+	nil,                   // 8: conformance.v1.ScalarKeyMaps.ByInt32Entry
+	nil,                   // 9: conformance.v1.ScalarKeyMaps.ByInt64Entry
+	nil,                   // 10: conformance.v1.ScalarKeyMaps.ByUint32Entry
+	nil,                   // 11: conformance.v1.ScalarKeyMaps.ByUint64Entry
+	nil,                   // 12: conformance.v1.ScalarKeyMaps.BySint32Entry
+	nil,                   // 13: conformance.v1.ScalarKeyMaps.BySint64Entry
+	nil,                   // 14: conformance.v1.ScalarKeyMaps.ByFixed32Entry
+	nil,                   // 15: conformance.v1.ScalarKeyMaps.ByFixed64Entry
+	nil,                   // 16: conformance.v1.ScalarKeyMaps.BySfixed32Entry
+	nil,                   // 17: conformance.v1.ScalarKeyMaps.BySfixed64Entry
+	nil,                   // 18: conformance.v1.ScalarKeyMaps.ByBoolEntry
+	nil,                   // 19: conformance.v1.ScalarKeyMaps.ByStringEntry
+	nil,                   // 20: conformance.v1.NestedMaps.ByNameEntry
+	nil,                   // 21: conformance.v1.NestedMaps.ChildrenEntry
+	nil,                   // 22: conformance.v1.MapValueKinds.BlobsEntry
+	nil,                   // 23: conformance.v1.MapValueKinds.CountsEntry
+	nil,                   // 24: conformance.v1.MapValueKinds.FlavorsEntry
+	nil,                   // 25: conformance.v1.MapValueKinds.PipsEntry
+	nil,                   // 26: conformance.v1.WithUnknown.ScoresEntry
+	nil,                   // 27: conformance.v1.OneofOrder.MEntry
+	nil,                   // 28: conformance.v1.OneofNested.ByIdEntry
 }
 var file_deterministic_proto_depIdxs = []int32{
-	6,  // 0: conformance.v1.ScalarKeyMaps.by_int32:type_name -> conformance.v1.ScalarKeyMaps.ByInt32Entry
-	7,  // 1: conformance.v1.ScalarKeyMaps.by_int64:type_name -> conformance.v1.ScalarKeyMaps.ByInt64Entry
-	8,  // 2: conformance.v1.ScalarKeyMaps.by_uint32:type_name -> conformance.v1.ScalarKeyMaps.ByUint32Entry
-	9,  // 3: conformance.v1.ScalarKeyMaps.by_uint64:type_name -> conformance.v1.ScalarKeyMaps.ByUint64Entry
-	10, // 4: conformance.v1.ScalarKeyMaps.by_sint32:type_name -> conformance.v1.ScalarKeyMaps.BySint32Entry
-	11, // 5: conformance.v1.ScalarKeyMaps.by_sint64:type_name -> conformance.v1.ScalarKeyMaps.BySint64Entry
-	12, // 6: conformance.v1.ScalarKeyMaps.by_fixed32:type_name -> conformance.v1.ScalarKeyMaps.ByFixed32Entry
-	13, // 7: conformance.v1.ScalarKeyMaps.by_fixed64:type_name -> conformance.v1.ScalarKeyMaps.ByFixed64Entry
-	14, // 8: conformance.v1.ScalarKeyMaps.by_sfixed32:type_name -> conformance.v1.ScalarKeyMaps.BySfixed32Entry
-	15, // 9: conformance.v1.ScalarKeyMaps.by_sfixed64:type_name -> conformance.v1.ScalarKeyMaps.BySfixed64Entry
-	16, // 10: conformance.v1.ScalarKeyMaps.by_bool:type_name -> conformance.v1.ScalarKeyMaps.ByBoolEntry
-	17, // 11: conformance.v1.ScalarKeyMaps.by_string:type_name -> conformance.v1.ScalarKeyMaps.ByStringEntry
-	18, // 12: conformance.v1.NestedMaps.by_name:type_name -> conformance.v1.NestedMaps.ByNameEntry
-	19, // 13: conformance.v1.NestedMaps.children:type_name -> conformance.v1.NestedMaps.ChildrenEntry
+	8,  // 0: conformance.v1.ScalarKeyMaps.by_int32:type_name -> conformance.v1.ScalarKeyMaps.ByInt32Entry
+	9,  // 1: conformance.v1.ScalarKeyMaps.by_int64:type_name -> conformance.v1.ScalarKeyMaps.ByInt64Entry
+	10, // 2: conformance.v1.ScalarKeyMaps.by_uint32:type_name -> conformance.v1.ScalarKeyMaps.ByUint32Entry
+	11, // 3: conformance.v1.ScalarKeyMaps.by_uint64:type_name -> conformance.v1.ScalarKeyMaps.ByUint64Entry
+	12, // 4: conformance.v1.ScalarKeyMaps.by_sint32:type_name -> conformance.v1.ScalarKeyMaps.BySint32Entry
+	13, // 5: conformance.v1.ScalarKeyMaps.by_sint64:type_name -> conformance.v1.ScalarKeyMaps.BySint64Entry
+	14, // 6: conformance.v1.ScalarKeyMaps.by_fixed32:type_name -> conformance.v1.ScalarKeyMaps.ByFixed32Entry
+	15, // 7: conformance.v1.ScalarKeyMaps.by_fixed64:type_name -> conformance.v1.ScalarKeyMaps.ByFixed64Entry
+	16, // 8: conformance.v1.ScalarKeyMaps.by_sfixed32:type_name -> conformance.v1.ScalarKeyMaps.BySfixed32Entry
+	17, // 9: conformance.v1.ScalarKeyMaps.by_sfixed64:type_name -> conformance.v1.ScalarKeyMaps.BySfixed64Entry
+	18, // 10: conformance.v1.ScalarKeyMaps.by_bool:type_name -> conformance.v1.ScalarKeyMaps.ByBoolEntry
+	19, // 11: conformance.v1.ScalarKeyMaps.by_string:type_name -> conformance.v1.ScalarKeyMaps.ByStringEntry
+	20, // 12: conformance.v1.NestedMaps.by_name:type_name -> conformance.v1.NestedMaps.ByNameEntry
+	21, // 13: conformance.v1.NestedMaps.children:type_name -> conformance.v1.NestedMaps.ChildrenEntry
 	1,  // 14: conformance.v1.NestedMaps.list:type_name -> conformance.v1.ScalarKeyMaps
-	20, // 15: conformance.v1.MapValueKinds.blobs:type_name -> conformance.v1.MapValueKinds.BlobsEntry
-	21, // 16: conformance.v1.MapValueKinds.counts:type_name -> conformance.v1.MapValueKinds.CountsEntry
-	22, // 17: conformance.v1.MapValueKinds.flavors:type_name -> conformance.v1.MapValueKinds.FlavorsEntry
-	23, // 18: conformance.v1.MapValueKinds.pips:type_name -> conformance.v1.MapValueKinds.PipsEntry
-	24, // 19: conformance.v1.WithUnknown.scores:type_name -> conformance.v1.WithUnknown.ScoresEntry
-	1,  // 20: conformance.v1.NestedMaps.ByNameEntry.value:type_name -> conformance.v1.ScalarKeyMaps
-	2,  // 21: conformance.v1.NestedMaps.ChildrenEntry.value:type_name -> conformance.v1.NestedMaps
-	0,  // 22: conformance.v1.MapValueKinds.FlavorsEntry.value:type_name -> conformance.v1.Flavor
-	3,  // 23: conformance.v1.MapValueKinds.PipsEntry.value:type_name -> conformance.v1.Pip
-	24, // [24:24] is the sub-list for method output_type
-	24, // [24:24] is the sub-list for method input_type
-	24, // [24:24] is the sub-list for extension type_name
-	24, // [24:24] is the sub-list for extension extendee
-	0,  // [0:24] is the sub-list for field type_name
+	22, // 15: conformance.v1.MapValueKinds.blobs:type_name -> conformance.v1.MapValueKinds.BlobsEntry
+	23, // 16: conformance.v1.MapValueKinds.counts:type_name -> conformance.v1.MapValueKinds.CountsEntry
+	24, // 17: conformance.v1.MapValueKinds.flavors:type_name -> conformance.v1.MapValueKinds.FlavorsEntry
+	25, // 18: conformance.v1.MapValueKinds.pips:type_name -> conformance.v1.MapValueKinds.PipsEntry
+	26, // 19: conformance.v1.WithUnknown.scores:type_name -> conformance.v1.WithUnknown.ScoresEntry
+	3,  // 20: conformance.v1.OneofOrder.d:type_name -> conformance.v1.Pip
+	27, // 21: conformance.v1.OneofOrder.m:type_name -> conformance.v1.OneofOrder.MEntry
+	2,  // 22: conformance.v1.OneofNested.maps:type_name -> conformance.v1.NestedMaps
+	4,  // 23: conformance.v1.OneofNested.kinds:type_name -> conformance.v1.MapValueKinds
+	28, // 24: conformance.v1.OneofNested.by_id:type_name -> conformance.v1.OneofNested.ByIdEntry
+	1,  // 25: conformance.v1.NestedMaps.ByNameEntry.value:type_name -> conformance.v1.ScalarKeyMaps
+	2,  // 26: conformance.v1.NestedMaps.ChildrenEntry.value:type_name -> conformance.v1.NestedMaps
+	0,  // 27: conformance.v1.MapValueKinds.FlavorsEntry.value:type_name -> conformance.v1.Flavor
+	3,  // 28: conformance.v1.MapValueKinds.PipsEntry.value:type_name -> conformance.v1.Pip
+	29, // [29:29] is the sub-list for method output_type
+	29, // [29:29] is the sub-list for method input_type
+	29, // [29:29] is the sub-list for extension type_name
+	29, // [29:29] is the sub-list for extension extendee
+	0,  // [0:29] is the sub-list for field type_name
 }
 
 func init() { file_deterministic_proto_init() }
@@ -633,13 +947,24 @@ func file_deterministic_proto_init() {
 	if File_deterministic_proto != nil {
 		return
 	}
+	file_deterministic_proto_msgTypes[5].OneofWrappers = []any{
+		(*OneofOrder_A)(nil),
+		(*OneofOrder_B)(nil),
+		(*OneofOrder_C)(nil),
+		(*OneofOrder_D)(nil),
+	}
+	file_deterministic_proto_msgTypes[6].OneofWrappers = []any{
+		(*OneofNested_N)(nil),
+		(*OneofNested_Maps)(nil),
+		(*OneofNested_Kinds)(nil),
+	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_deterministic_proto_rawDesc), len(file_deterministic_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   24,
+			NumMessages:   28,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

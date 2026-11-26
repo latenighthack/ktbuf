@@ -71,16 +71,41 @@ fun ByteArray.containsBytes(needle: ByteArray): Boolean {
     return false
 }
 
-/** True when no two elements are equal under IEEE comparison (NaN is never equal to anything). */
+/**
+ * True when no two elements are equal under IEEE comparison, as in Go protovalidate (which compares
+ * floats as float64 map keys): NaN is never equal to anything (not even another NaN) and -0.0 equals 0.0.
+ * Runs in O(n) with a hash set of the raw bits, after folding -0.0 into 0.0 and skipping NaN.
+ */
 fun isUniqueFloats(values: List<Float>): Boolean {
-    for (i in values.indices) for (j in i + 1 until values.size) if (values[i] == values[j]) return false
+    if (values.size <= 1) return true
+    if (values.size <= UNIQUE_LINEAR_THRESHOLD) {
+        for (i in values.indices) for (j in i + 1 until values.size) if (values[i] == values[j]) return false
+        return true
+    }
+    val seen = HashSet<Int>(values.size * 2)
+    for (v in values) {
+        if (v.isNaN()) continue
+        if (!seen.add(if (v == 0.0f) 0 else v.toRawBits())) return false
+    }
     return true
 }
 
+/** See [isUniqueFloats]: NaN never matches and -0.0 equals 0.0. */
 fun isUniqueDoubles(values: List<Double>): Boolean {
-    for (i in values.indices) for (j in i + 1 until values.size) if (values[i] == values[j]) return false
+    if (values.size <= 1) return true
+    if (values.size <= UNIQUE_LINEAR_THRESHOLD) {
+        for (i in values.indices) for (j in i + 1 until values.size) if (values[i] == values[j]) return false
+        return true
+    }
+    val seen = HashSet<Long>(values.size * 2)
+    for (v in values) {
+        if (v.isNaN()) continue
+        if (!seen.add(if (v == 0.0) 0L else v.toRawBits())) return false
+    }
     return true
 }
+
+private const val UNIQUE_LINEAR_THRESHOLD = 16
 
 /** Orders (seconds, nanos) pairs, as used by Duration and Timestamp. */
 fun compareTime(seconds: Long, nanos: Int, otherSeconds: Long, otherNanos: Int): Int {

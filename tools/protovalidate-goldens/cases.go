@@ -248,6 +248,29 @@ func boolEnumCases() []Case {
 
 // ------------------------------------------------------------------ repeated / map
 
+// largeDoubles returns n distinct values (element 0 is 0.0); when dupOf >= 0 the last element repeats element dupOf.
+func largeDoubles(n, dupOf int) L {
+	out := L{}
+	for i := 0; i < n; i++ {
+		out = append(out, float64(i)*0.25)
+	}
+	if dupOf >= 0 {
+		out[n-1] = out[dupOf]
+	}
+	return out
+}
+
+func largeFloats(n, dupOf int) L {
+	out := L{}
+	for i := 0; i < n; i++ {
+		out = append(out, float32(i)*0.25)
+	}
+	if dupOf >= 0 {
+		out[n-1] = out[dupOf]
+	}
+	return out
+}
+
 func repeatedCases() []Case {
 	base := M{
 		"min_items_f": L{1, 2}, "max_items_f": L{1, 2, 3}, "both_f": L{1},
@@ -268,6 +291,18 @@ func repeatedCases() []Case {
 		with(base, "Repeated/unique-bytes-prefix", "RepeatedCases", M{"unique_bytes": L{[]byte{1}, []byte{1, 2}, []byte{}}}),
 		with(base, "Repeated/unique-nan-zero", "RepeatedCases", M{"unique_doubles": L{math.NaN(), math.NaN(), 0.0}}),
 		with(base, "Repeated/unique-neg-zero", "RepeatedCases", M{"unique_doubles": L{0.0, math.Copysign(0, -1)}}),
+		with(base, "Repeated/unique-floats-ok", "RepeatedCases", M{"unique_floats": L{float32(1.5), float32(2.5), float32(-1.5)}}),
+		with(base, "Repeated/unique-floats-dup", "RepeatedCases", M{"unique_floats": L{float32(1.5), float32(2.5), float32(1.5)}}),
+		with(base, "Repeated/unique-floats-nan", "RepeatedCases", M{"unique_floats": L{float32(math.NaN()), float32(math.NaN()), float32(0)}}),
+		with(base, "Repeated/unique-floats-neg-zero", "RepeatedCases", M{"unique_floats": L{float32(0), float32(math.Copysign(0, -1))}}),
+		with(base, "Repeated/unique-large-doubles-ok", "RepeatedCases", M{"unique_doubles": largeDoubles(64, -1)}),
+		with(base, "Repeated/unique-large-doubles-dup-last", "RepeatedCases", M{"unique_doubles": largeDoubles(64, 5)}),
+		with(base, "Repeated/unique-large-doubles-nan", "RepeatedCases", M{"unique_doubles": append(largeDoubles(40, -1), math.NaN(), math.NaN(), math.NaN())}),
+		with(base, "Repeated/unique-large-doubles-neg-zero", "RepeatedCases", M{"unique_doubles": append(largeDoubles(40, -1), math.Copysign(0, -1))}),
+		with(base, "Repeated/unique-large-doubles-inf", "RepeatedCases", M{"unique_doubles": append(largeDoubles(30, -1), math.Inf(1), math.Inf(-1), math.Inf(1))}),
+		with(base, "Repeated/unique-large-floats-ok", "RepeatedCases", M{"unique_floats": largeFloats(64, -1)}),
+		with(base, "Repeated/unique-large-floats-dup-last", "RepeatedCases", M{"unique_floats": largeFloats(64, 9)}),
+		with(base, "Repeated/unique-large-floats-nan-zero", "RepeatedCases", M{"unique_floats": append(largeFloats(40, -1), float32(math.NaN()), float32(math.NaN()), float32(math.Copysign(0, -1)))}),
 		with(base, "Repeated/unique-items-dup-empty", "RepeatedCases", M{"unique_items": L{"", ""}}),
 		with(base, "Repeated/unique-items-empty-list", "RepeatedCases", M{"unique_items": L{}}),
 		with(base, "Repeated/items-fail", "RepeatedCases", M{"item_strings": L{"a", "bc", "", "d"}, "item_ints": L{0, 1, 100, 50, -5}, "item_enums": L{0, 7, 3, 1}}),

@@ -79,6 +79,26 @@ class DeterministicGoldenTests {
     private val unknownRaw = unhex("a00607120374776f2504030201")
     private fun withUnknown(r: Boolean) = WithUnknown(id = 150, scores = m(r, "b" to 2, "a" to 1), name = "n", unknownFields = unknownRaw)
 
+    private fun oneofOrder(r: Boolean, first: OneofOrder.OneOfFirst? = null, second: OneofOrder.OneOfSecond? = null,
+        plain: Boolean = true) = if (plain) OneofOrder(plainHigh = 90, first = first, plainLow = "low", second = second, m = m(r, "y" to 2, "x" to 1))
+        else OneofOrder(first = first, second = second)
+
+    private fun oneofNested(r: Boolean, pick: OneofNested.OneOfPick) = OneofNested(pick = pick, tail = "t", byId = m(r, 8 to "b", 2 to "a"), head = 3)
+
+    private fun innerMaps(r: Boolean) = NestedMaps(
+        byName = m(r,
+            "zeta" to ScalarKeyMaps(byInt32 = m(r, 9 to "a", -4 to "b")),
+            "alpha" to ScalarKeyMaps(byString = m(r, "y" to "1", "x" to "2")),
+        ),
+        children = m(r, 7 to NestedMaps(list = listOf(ScalarKeyMaps(byInt32 = m(r, 2 to "b", 1 to "a")))), -1 to NestedMaps()),
+    )
+
+    private fun oneofOrderCase(name: String, golden: String, build: (Boolean) -> OneofOrder) =
+        case(name, golden, build, { it.toByteArray() }, { it.toDeterministicByteArray() }, { OneofOrder.fromByteArray(it) })
+
+    private fun oneofNestedCase(name: String, golden: String, pick: (Boolean) -> OneofNested.OneOfPick) =
+        case(name, golden, { oneofNested(it, pick(it)) }, { it.toByteArray() }, { it.toDeterministicByteArray() }, { OneofNested.fromByteArray(it) })
+
     private class Case(
         val name: String, val golden: String, val build: (Boolean) -> Any,
         val encode: (Any) -> ByteArray, val deterministic: (Any) -> ByteArray, val decode: (ByteArray) -> Any,
@@ -109,6 +129,49 @@ class DeterministicGoldenTests {
         case("ValueKinds", DeterministicGoldens.MapValueKinds, ::kinds, { it.toByteArray() }, { it.toDeterministicByteArray() }, { MapValueKinds.fromByteArray(it) }),
         case("WithUnknown", DeterministicGoldens.WithUnknownFields, ::withUnknown, { it.toByteArray() }, { it.toDeterministicByteArray() }, { WithUnknown.fromByteArray(it) }),
     )
+
+    private val oneofCases = listOf(
+        oneofOrderCase("OrderFirstASecondC", DeterministicGoldens.OneofOrderFirstASecondC) { oneofOrder(it, OneofOrder.OneOfFirst.a(5), OneofOrder.OneOfSecond.c(6)) },
+        oneofOrderCase("OrderFirstBSecondD", DeterministicGoldens.OneofOrderFirstBSecondD) { oneofOrder(it, OneofOrder.OneOfFirst.b("bee"), OneofOrder.OneOfSecond.d(Pip(id = 4, label = "dee"))) },
+        oneofOrderCase("OrderFirstBSecondC", DeterministicGoldens.OneofOrderFirstBSecondC) { oneofOrder(it, OneofOrder.OneOfFirst.b("bee"), OneofOrder.OneOfSecond.c(6)) },
+        oneofOrderCase("OrderOnlySecondD", DeterministicGoldens.OneofOrderOnlySecondD) { oneofOrder(it, second = OneofOrder.OneOfSecond.d(Pip(id = 4, label = "dee"))) },
+        oneofOrderCase("OrderOnlyFirstA", DeterministicGoldens.OneofOrderOnlyFirstA) { oneofOrder(it, first = OneofOrder.OneOfFirst.a(5), plain = false) },
+        oneofOrderCase("OrderPlainOnly", DeterministicGoldens.OneofOrderPlainOnly) { oneofOrder(it) },
+        oneofNestedCase("NestedMaps", DeterministicGoldens.OneofNestedMaps) { OneofNested.OneOfPick.maps(innerMaps(it)) },
+        oneofNestedCase("NestedKinds", DeterministicGoldens.OneofNestedKinds) {
+            OneofNested.OneOfPick.kinds(MapValueKinds(
+                counts = m(it, "neg" to -5L, "big" to Long.MAX_VALUE),
+                pips = m(it, "p2" to Pip(id = 2, label = "two"), "p1" to Pip(id = 1, label = "one")),
+            ))
+        },
+        oneofNestedCase("NestedScalar", DeterministicGoldens.OneofNestedScalar) { OneofNested.OneOfPick.n(77) },
+    )
+
+    @Test fun oneofDeterministicEncodingMatchesGoFieldOrder() {
+        for (c in oneofCases) assertEquals(c.golden, hex(c.deterministic(c.build(false))), c.name)
+    }
+
+    @Test fun oneofDeterministicEncodingIgnoresMapInsertionOrder() {
+        for (c in oneofCases) assertEquals(c.golden, hex(c.deterministic(c.build(true))), "${c.name} reversed")
+    }
+
+    @Test fun oneofDecodeThenDeterministicReencodeReproducesGolden() {
+        for (c in oneofCases) assertEquals(c.golden, hex(c.deterministic(c.decode(unhex(c.golden)))), c.name)
+    }
+
+    @Test fun oneofDefaultEncodingIsUnchangedAndDecodesToTheSameValue() {
+        for (c in oneofCases) {
+            val value = c.build(false)
+            assertEquals(value, c.decode(c.encode(value)), c.name)
+            assertEquals(value, c.decode(unhex(c.golden)), c.name)
+        }
+    }
+
+    @Test fun oneofDefaultEncodingStillWritesOneofsFirst() {
+        // ktbuf's non-deterministic order is intentionally unchanged: oneofs, then plain fields in declaration order.
+        assertEquals("0805" + "1006" + "485a" + "1a036c6f77" + "3a050a01791002" + "3a050a01781001",
+            hex(oneofOrder(false, OneofOrder.OneOfFirst.a(5), OneofOrder.OneOfSecond.c(6)).toByteArray()))
+    }
 
     @Test fun deterministicEncodingMatchesGo() {
         for (c in cases) assertEquals(c.golden, hex(c.deterministic(c.build(false))), c.name)

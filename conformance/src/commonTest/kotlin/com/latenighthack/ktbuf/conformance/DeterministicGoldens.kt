@@ -118,4 +118,28 @@ object DeterministicGoldens {
     //   field 100 varint 7; field 2 length-delimited "two"; field 4 fixed32 0x01020304 (raw unknown bytes: a00607120374776f2504030201).
     // Go emits known fields in field-number order (map entries sorted), then the unknown bytes verbatim in stored order.
     const val WithUnknownFields = "0896011a050a016110011a050a016210022a016ea00607120374776f2504030201"
+    // OneofOrder, plainHigh = 90, plainLow = "low", m = {"y": 2, "x": 1}, first = a(5), second = c(6):
+    // OneofOrder(plainHigh = 90, plainLow = "low", m = mapOf("y" to 2, "x" to 1), first = OneofOrder.OneOfFirst.a(5), second = OneofOrder.OneOfSecond.c(6))
+    const val OneofOrderFirstASecondC = "1a036c6f773a050a017810013a050a01791002485a08051006"
+    // OneofOrder, same plain fields, first = b("bee"), second = d(Pip):
+    // OneofOrder(plainHigh = 90, plainLow = "low", m = mapOf("y" to 2, "x" to 1), first = OneofOrder.OneOfFirst.b("bee"), second = OneofOrder.OneOfSecond.d(Pip(id = 4, label = "dee")))
+    const val OneofOrderFirstBSecondD = "1a036c6f773a050a017810013a050a01791002485a62036265657a0708041203646565"
+    // OneofOrder, same plain fields, first = b("bee"), second = c(6):
+    // OneofOrder(plainHigh = 90, plainLow = "low", m = mapOf("y" to 2, "x" to 1), first = OneofOrder.OneOfFirst.b("bee"), second = OneofOrder.OneOfSecond.c(6))
+    const val OneofOrderFirstBSecondC = "1a036c6f773a050a017810013a050a01791002485a62036265651006"
+    // OneofOrder, same plain fields, only second = d(Pip) set:
+    // OneofOrder(plainHigh = 90, plainLow = "low", m = mapOf("y" to 2, "x" to 1), second = OneofOrder.OneOfSecond.d(Pip(id = 4, label = "dee")))
+    const val OneofOrderOnlySecondD = "1a036c6f773a050a017810013a050a01791002485a7a0708041203646565"
+    // OneofOrder, only first = a(5) set, no plain fields:
+    // OneofOrder(first = OneofOrder.OneOfFirst.a(5))
+    const val OneofOrderOnlyFirstA = "0805"
+    // OneofOrder, plain fields only:
+    // OneofOrder(plainHigh = 90, plainLow = "low", m = mapOf("y" to 2, "x" to 1))
+    const val OneofOrderPlainOnly = "1a036c6f773a050a017810013a050a01791002485a"
+    // OneofNested(head = 3, tail = "t", byId = mapOf(8 to "b", 2 to "a"), pick = OneofNested.OneOfPick.maps(NestedMaps(byName = mapOf("zeta" to ScalarKeyMaps(byInt32 = mapOf(9 to "a", -4 to "b")), "alpha" to ScalarKeyMaps(byString = mapOf("y" to "1", "x" to "2"))), children = mapOf(7 to NestedMaps(list = listOf(ScalarKeyMaps(byInt32 = mapOf(2 to "b", 1 to "a")))), -1 to NestedMaps()))))
+    const val OneofNestedMaps = "18032a0508021201612a05080812016232017412610a190a05616c706861121062060a017812013262060a01791201310a1f0a047a65746112170a0e08fcffffffffffffffff011201620a050809120161120d08ffffffffffffffffff0112001214080712101a0e0a0508011201610a050802120162"
+    // OneofNested(head = 3, tail = "t", byId = mapOf(8 to "b", 2 to "a"), pick = OneofNested.OneOfPick.kinds(MapValueKinds(counts = mapOf("neg" to -5L, "big" to Long.MAX_VALUE), pips = mapOf("p2" to Pip(id = 2, label = "two"), "p1" to Pip(id = 1, label = "one")))))
+    const val OneofNestedKinds = "18032a0508021201612a0508081201623201744241120f0a0362696710ffffffffffffffff7f12100a036e656710fbffffffffffffffff01220d0a0270311207080112036f6e65220d0a02703212070802120374776f"
+    // OneofNested(head = 3, tail = "t", byId = mapOf(8 to "b", 2 to "a"), pick = OneofNested.OneOfPick.n(77))
+    const val OneofNestedScalar = "18032a0508021201612a050808120162320174204d"
 }

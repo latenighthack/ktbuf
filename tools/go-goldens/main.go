@@ -294,6 +294,68 @@ func deterministicGoldens() []golden {
 		},
 		msg: wu, fresh: func() proto.Message { return &pb.WithUnknown{} },
 	})
+
+	// OneofOrder: protobuf-go writes plain fields by number (3, 7, 9), then oneof "first", then
+	// oneof "second", regardless of member numbers.
+	freshOO := func() proto.Message { return &pb.OneofOrder{} }
+	oneofCase := func(name, note string, m *pb.OneofOrder, kt string) {
+		gs = append(gs, golden{
+			name:    "OneofOrder" + name,
+			comment: []string{"OneofOrder, " + note + ":", kt},
+			msg:     m, fresh: freshOO,
+		})
+	}
+	oneofCase("FirstASecondC", "plainHigh = 90, plainLow = \"low\", m = {\"y\": 2, \"x\": 1}, first = a(5), second = c(6)",
+		&pb.OneofOrder{PlainHigh: 90, PlainLow: "low", M: map[string]int32{"y": 2, "x": 1},
+			First: &pb.OneofOrder_A{A: 5}, Second: &pb.OneofOrder_C{C: 6}},
+		"OneofOrder(plainHigh = 90, plainLow = \"low\", m = mapOf(\"y\" to 2, \"x\" to 1), first = OneofOrder.OneOfFirst.a(5), second = OneofOrder.OneOfSecond.c(6))")
+	oneofCase("FirstBSecondD", "same plain fields, first = b(\"bee\"), second = d(Pip)",
+		&pb.OneofOrder{PlainHigh: 90, PlainLow: "low", M: map[string]int32{"y": 2, "x": 1},
+			First: &pb.OneofOrder_B{B: "bee"}, Second: &pb.OneofOrder_D{D: &pb.Pip{Id: 4, Label: "dee"}}},
+		"OneofOrder(plainHigh = 90, plainLow = \"low\", m = mapOf(\"y\" to 2, \"x\" to 1), first = OneofOrder.OneOfFirst.b(\"bee\"), second = OneofOrder.OneOfSecond.d(Pip(id = 4, label = \"dee\")))")
+	oneofCase("FirstBSecondC", "same plain fields, first = b(\"bee\"), second = c(6)",
+		&pb.OneofOrder{PlainHigh: 90, PlainLow: "low", M: map[string]int32{"y": 2, "x": 1},
+			First: &pb.OneofOrder_B{B: "bee"}, Second: &pb.OneofOrder_C{C: 6}},
+		"OneofOrder(plainHigh = 90, plainLow = \"low\", m = mapOf(\"y\" to 2, \"x\" to 1), first = OneofOrder.OneOfFirst.b(\"bee\"), second = OneofOrder.OneOfSecond.c(6))")
+	oneofCase("OnlySecondD", "same plain fields, only second = d(Pip) set",
+		&pb.OneofOrder{PlainHigh: 90, PlainLow: "low", M: map[string]int32{"y": 2, "x": 1},
+			Second: &pb.OneofOrder_D{D: &pb.Pip{Id: 4, Label: "dee"}}},
+		"OneofOrder(plainHigh = 90, plainLow = \"low\", m = mapOf(\"y\" to 2, \"x\" to 1), second = OneofOrder.OneOfSecond.d(Pip(id = 4, label = \"dee\")))")
+	oneofCase("OnlyFirstA", "only first = a(5) set, no plain fields",
+		&pb.OneofOrder{First: &pb.OneofOrder_A{A: 5}},
+		"OneofOrder(first = OneofOrder.OneOfFirst.a(5))")
+	oneofCase("PlainOnly", "plain fields only",
+		&pb.OneofOrder{PlainHigh: 90, PlainLow: "low", M: map[string]int32{"y": 2, "x": 1}},
+		"OneofOrder(plainHigh = 90, plainLow = \"low\", m = mapOf(\"y\" to 2, \"x\" to 1))")
+
+	// OneofNested: the oneof member is a message tree with maps at several levels.
+	freshON := func() proto.Message { return &pb.OneofNested{} }
+	innerMaps := &pb.NestedMaps{
+		ByName:   map[string]*pb.ScalarKeyMaps{"zeta": {ByInt32: map[int32]string{9: "a", -4: "b"}}, "alpha": {ByString: map[string]string{"y": "1", "x": "2"}}},
+		Children: map[int32]*pb.NestedMaps{7: {List: []*pb.ScalarKeyMaps{{ByInt32: map[int32]string{2: "b", 1: "a"}}}}, -1: {}},
+	}
+	innerMapsKt := "NestedMaps(byName = mapOf(\"zeta\" to ScalarKeyMaps(byInt32 = mapOf(9 to \"a\", -4 to \"b\")), \"alpha\" to ScalarKeyMaps(byString = mapOf(\"y\" to \"1\", \"x\" to \"2\"))), " +
+		"children = mapOf(7 to NestedMaps(list = listOf(ScalarKeyMaps(byInt32 = mapOf(2 to \"b\", 1 to \"a\")))), -1 to NestedMaps()))"
+	gs = append(gs, golden{
+		name: "OneofNestedMaps",
+		comment: []string{"OneofNested(head = 3, tail = \"t\", byId = mapOf(8 to \"b\", 2 to \"a\"), pick = OneofNested.OneOfPick.maps(" + innerMapsKt + "))"},
+		msg: &pb.OneofNested{Head: 3, Tail: "t", ById: map[int32]string{8: "b", 2: "a"}, Pick: &pb.OneofNested_Maps{Maps: innerMaps}},
+		fresh: freshON,
+	})
+	gs = append(gs, golden{
+		name: "OneofNestedKinds",
+		comment: []string{"OneofNested(head = 3, tail = \"t\", byId = mapOf(8 to \"b\", 2 to \"a\"), pick = OneofNested.OneOfPick.kinds(MapValueKinds(counts = mapOf(\"neg\" to -5L, \"big\" to Long.MAX_VALUE), pips = mapOf(\"p2\" to Pip(id = 2, label = \"two\"), \"p1\" to Pip(id = 1, label = \"one\")))))"},
+		msg: &pb.OneofNested{Head: 3, Tail: "t", ById: map[int32]string{8: "b", 2: "a"}, Pick: &pb.OneofNested_Kinds{Kinds: &pb.MapValueKinds{
+			Counts: map[string]int64{"neg": -5, "big": 9223372036854775807},
+			Pips:   map[string]*pb.Pip{"p2": {Id: 2, Label: "two"}, "p1": {Id: 1, Label: "one"}}}}},
+		fresh: freshON,
+	})
+	gs = append(gs, golden{
+		name:    "OneofNestedScalar",
+		comment: []string{"OneofNested(head = 3, tail = \"t\", byId = mapOf(8 to \"b\", 2 to \"a\"), pick = OneofNested.OneOfPick.n(77))"},
+		msg:     &pb.OneofNested{Head: 3, Tail: "t", ById: map[int32]string{8: "b", 2: "a"}, Pick: &pb.OneofNested_N{N: 77}},
+		fresh:   freshON,
+	})
 	return gs
 }
 

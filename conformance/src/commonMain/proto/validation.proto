@@ -333,6 +333,7 @@ message RepeatedCases {
     repeated string unique_items = 14 [(buf.validate.field).repeated = {unique: true, items: {string: {min_len: 1}}, min_items: 1}];
     repeated int32 item_ignore = 15 [(buf.validate.field).repeated.items = {ignore: IGNORE_IF_ZERO_VALUE, int32: {gt: 5}}];
     repeated double item_floats = 16 [(buf.validate.field).repeated.items.double = {gte: 0.5, finite: true}];
+    repeated float unique_floats = 17 [(buf.validate.field).repeated.unique = true];
 }
 
 message MapCases {
