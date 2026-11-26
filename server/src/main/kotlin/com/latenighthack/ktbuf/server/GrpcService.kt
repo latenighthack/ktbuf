@@ -26,6 +26,8 @@ import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.selects.whileSelect
+import io.ktor.util.AttributeKey
+import com.latenighthack.ktbuf.wkt.RpcStatus
 
 fun ApplicationCall.toGrpcRequestContext(
     descriptor: ServerDescriptor,
@@ -94,28 +96,28 @@ public fun <Server: Any> Routing.serveUnary(
 
             val outgoingBytes = outStream.toByteArray()
 
-            call.rpcStatusHeader(Codes.OK)
+            call.rpcStatusHeaders(Codes.OK)
             call.respond(outgoingBytes)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (limit: ProtobufOutputLimitException) {
-            call.response.headers.append(RPC_STATUS_HEADER, Codes.OUT_OF_RANGE.value.toString())
+            call.rpcStatusHeaders(Codes.OUT_OF_RANGE)
             call.respondText("Response exceeds encoding limits", status = HttpStatusCode.BadRequest)
         } catch (limit: ByteArrayLimitException) {
-            call.response.headers.append(RPC_STATUS_HEADER, Codes.OUT_OF_RANGE.value.toString())
+            call.rpcStatusHeaders(Codes.OUT_OF_RANGE)
             call.respondText("Protobuf buffer exceeds byte limits", status = HttpStatusCode.BadRequest)
         } catch (limit: ProtobufLimitException) {
-            call.response.headers.append(RPC_STATUS_HEADER, Codes.RESOURCE_EXHAUSTED.value.toString())
+            call.rpcStatusHeaders(Codes.RESOURCE_EXHAUSTED)
             call.respondText("Request exceeds decoding limits", status = HttpStatusCode.TooManyRequests)
         } catch (rpcException: RpcResponseException) {
-            call.response.headers.append(RPC_STATUS_HEADER, rpcException.code.value.toString())
+            call.rpcStatusHeaders(rpcException.code, rpcException.status)
             call.respondText(
                 rpcException.errorMessage,
                 status = HttpStatusCode(rpcException.code.toHttpCode(), rpcException.code.name)
             )
         } catch (t: Exception) {
             call.application.log.error("RPC handler failed ($path)", t)
-            call.response.headers.append(RPC_STATUS_HEADER, Codes.INTERNAL.value.toString())
+            call.rpcStatusHeaders(Codes.INTERNAL)
             call.respondText("Internal server error", status = HttpStatusCode.InternalServerError)
         }
     }
@@ -137,11 +139,10 @@ public fun <Server: Any> Routing.serveStreamingOut(
 ) {
     // Select the protocol a client offers, since browsers fail the handshake otherwise, while
     // retaining peers that offer none.
-    for (protocol in listOf(RPC_STREAM_PROTOCOL, null)) {
-        webSocket("/api/${descriptor.packageName}.${descriptor.serviceName}/${methodDescriptor.methodName}", protocol) {
+    rpcWebSocketRoutes("/api/${descriptor.packageName}.${descriptor.serviceName}/${methodDescriptor.methodName}", descriptor, methodDescriptor, contextProcessor) { protocol ->
             maxFrameSize = limits.maxMessageBytes.toLong()
             try {
-                val context = contextProcessor(call.toGrpcRequestContext(descriptor, methodDescriptor))
+                val context = call.preparedContext()
                 val frame = incoming.receive()
                 if (frame !is Frame.Binary) throw RpcResponseException("", "WS", Codes.INVALID_ARGUMENT, "Expected binary RPC request")
                 val request = decodeRequest(frame.readBytes(), limits, methodDescriptor.requestParser)
@@ -177,12 +178,11 @@ public fun <Server: Any> Routing.serveStreamingOut(
             } catch (limit: ProtobufLimitException) {
                 close(reason = CloseReason(4008.toShort(), "Request exceeds decoding limits"))
             } catch (rpcException: RpcResponseException) {
-                close(reason = CloseReason(rpcException.code.toWSCode().toShort(), safeWSReason(rpcException.errorMessage)))
+                closeWithStatus(protocol, rpcException.code, rpcException.errorMessage, rpcException.status)
             } catch (t: Exception) {
                 call.application.log.error("RPC streaming handler failed (${call.request.path()})", t)
                 close(reason = CloseReason(Codes.INTERNAL.toWSCode().toShort(), "Internal server error"))
             }
-        }
     }
 }
 
@@ -202,11 +202,10 @@ public fun <Server: Any> Routing.serveStreamingInOut(
     contextProcessor: (GrpcRequestContext) -> GrpcRequestContext = { it }
 ) {
     // Prefer the negotiated route while retaining legacy long-lived request streams.
-    for (protocol in listOf(RPC_STREAM_PROTOCOL, null)) {
-        webSocket("/api/${descriptor.packageName}.${descriptor.serviceName}/${methodDescriptor.methodName}", protocol) {
+    rpcWebSocketRoutes("/api/${descriptor.packageName}.${descriptor.serviceName}/${methodDescriptor.methodName}", descriptor, methodDescriptor, contextProcessor) { protocol ->
             maxFrameSize = limits.maxMessageBytes.toLong()
             try {
-                val context = contextProcessor(call.toGrpcRequestContext(descriptor, methodDescriptor))
+                val context = call.preparedContext()
                 val requests = kotlinx.coroutines.flow.flow {
                     while (true) {
                         val frame = try { incoming.receive() } catch (_: ClosedReceiveChannelException) { break }
@@ -245,12 +244,11 @@ public fun <Server: Any> Routing.serveStreamingInOut(
             } catch (limit: ProtobufLimitException) {
                 close(CloseReason(4008.toShort(), "Request exceeds decoding limits"))
             } catch (rpcException: RpcResponseException) {
-                close(CloseReason(rpcException.code.toWSCode().toShort(), safeWSReason(rpcException.errorMessage)))
+                closeWithStatus(protocol, rpcException.code, rpcException.errorMessage, rpcException.status)
             } catch (t: Exception) {
                 call.application.log.error("RPC streaming handler failed (${call.request.path()})", t)
                 close(CloseReason(Codes.INTERNAL.toWSCode().toShort(), "Internal server error"))
             }
-        }
     }
 }
 
@@ -281,7 +279,68 @@ private fun <T> decodeRequest(bytes: ByteArray, limits: ProtobufLimits, parser: 
     }
 }
 
-private fun ApplicationCall.rpcStatusHeader(code: Codes) {
+/**
+ * Every unary response, success or error, sets its status headers here so CORS-exposed headers stay in sync.
+ * [status] is sent as `grpc-status-details-bin` with its code forced to [code]; oversized details are dropped.
+ */
+private fun ApplicationCall.rpcStatusHeaders(code: Codes, status: RpcStatus? = null) {
     response.headers.append(RPC_STATUS_HEADER, code.value.toString())
-    response.headers.append(HttpHeaders.AccessControlExposeHeaders, RPC_STATUS_HEADER)
+    status?.let { RpcStatusDetails.encodeHeader(if (it.code == code.value) it else it.copy(code = code.value)) }
+        ?.let { response.headers.append(RPC_STATUS_DETAILS_HEADER, it) }
+    response.headers.append(HttpHeaders.AccessControlExposeHeaders, "$RPC_STATUS_HEADER, $RPC_STATUS_DETAILS_HEADER")
+}
+
+private val PreparedContextKey = AttributeKey<Result<GrpcRequestContext>>("ktbuf.rpc.context")
+
+private fun ApplicationCall.preparedContext(): GrpcRequestContext = attributes[PreparedContextKey].getOrThrow()
+
+/**
+ * A streaming route whose [contextProcessor] runs before the upgrade, so an [RpcResponseException] (for example an
+ * authentication failure) is answered as an ordinary HTTP rejection with `grpc-status` and details instead of
+ * an upgraded socket. Any other failure is deferred into the session, which reports it as INTERNAL as before.
+ */
+private fun Route.rpcWebSocketRoutes(
+    path: String,
+    descriptor: ServerDescriptor,
+    methodDescriptor: ServerMethodDescriptor<*, *, *>,
+    contextProcessor: (GrpcRequestContext) -> GrpcRequestContext,
+    handler: suspend DefaultWebSocketServerSession.(protocol: String?) -> Unit
+) {
+    route(path, HttpMethod.Get) {
+        intercept(ApplicationCallPipeline.Plugins) {
+            val prepared = try {
+                Result.success(contextProcessor(call.toGrpcRequestContext(descriptor, methodDescriptor)))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (rpc: RpcResponseException) {
+                call.rpcStatusHeaders(rpc.code, rpc.status)
+                call.respondText(rpc.errorMessage, status = HttpStatusCode(rpc.code.toHttpCode(), rpc.code.name))
+                finish()
+                return@intercept
+            } catch (t: Exception) {
+                Result.failure(t)
+            }
+            call.attributes.put(PreparedContextKey, prepared)
+        }
+        // Both routes share this path, and Ktor reuses an equal child route, so the interceptor above is installed once.
+        for (protocol in listOf(RPC_STREAM_PROTOCOL, null)) webSocket("", protocol) { handler(protocol) }
+    }
+}
+
+/**
+ * Closes with the error code and, only when the peer can understand it, a single status marker text frame first:
+ * the negotiated protocol is [RPC_STREAM_PROTOCOL] and the client also offered [RPC_STATUS_DETAILS_PROTOCOL].
+ * Older clients treat any text frame as a protocol error, so they receive only the close.
+ */
+private suspend fun DefaultWebSocketServerSession.closeWithStatus(protocol: String?, code: Codes, message: String, status: RpcStatus?) {
+    if (status != null && protocol == RPC_STREAM_PROTOCOL) {
+        val offered = call.request.headers.getAll(HttpHeaders.SecWebSocketProtocol).orEmpty()
+            .flatMap { it.split(',') }.map { it.trim() }
+        if (RPC_STATUS_DETAILS_PROTOCOL in offered) {
+            RpcStatusDetails.encodeMarker(if (status.code == code.value) status else status.copy(code = code.value))?.let {
+                try { send(Frame.Text(it)) } catch (_: Exception) { }
+            }
+        }
+    }
+    close(CloseReason(code.toWSCode().toShort(), safeWSReason(message)))
 }

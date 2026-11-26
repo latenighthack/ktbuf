@@ -72,7 +72,8 @@ actual class HttpRpcClient actual constructor(private val serverPath: String, pr
                                 (statusHeader != null && Status.fromHTTPCode(response.code, null, statusHeader).code != Codes.OK)) {
                                 val errorMessage = response.body!!.boundedBytes().decodeToString()
                                 val status = Status.fromHTTPCode(response.code, errorMessage, statusHeader)
-                                throw RpcResponseException(method.toPath(""), "POST", status.code, status.message, RuntimeException(errorMessage))
+                                throw RpcResponseException(method.toPath(""), "POST", status.code, status.message, RuntimeException(errorMessage),
+                                    RpcStatusDetails.decodeHeader(response.headers.values(RPC_STATUS_DETAILS_HEADER).takeIf { it.isNotEmpty() }?.joinToString(","), status.code))
                             } else {
                                 RpcResponse(response.body!!.boundedBytes(), response.headers.toMap())
                             }
@@ -111,6 +112,7 @@ actual class HttpRpcClient actual constructor(private val serverPath: String, pr
             var halfCloseSupported = false
             val sending = kotlinx.coroutines.sync.Mutex()
             var socket: WebSocket? = null
+            var statusMarker: String? = null
             val wsUrl = rpcWebSocketBaseUrl(serverPath)
             val url = if (useApiGateway) method.toApiGatewayPath(wsUrl) else method.toPath(wsUrl)
             fun error(code: Codes, message: String, cause: Throwable? = null) = RpcResponseException(url, "WS", code, message, cause)
@@ -122,7 +124,7 @@ actual class HttpRpcClient actual constructor(private val serverPath: String, pr
             }
             fun finish(code: Int, reason: String) {
                 val status = Status.fromWSCode(code, reason)
-                val cause = if (status.code == Codes.OK) null else error(status.code, status.message)
+                val cause = if (status.code == Codes.OK) null else RpcResponseException(url, "WS", status.code, status.message, null, RpcStatusDetails.decodeMarker(statusMarker, status.code))
                 if (cause != null) transportFailure.compareAndSet(null, cause)
                 if (!ready.isCompleted) ready.completeExceptionally(cause ?: error(Codes.UNAVAILABLE, "Socket closed before opening"))
                 inbound.close(cause)
@@ -156,7 +158,7 @@ actual class HttpRpcClient actual constructor(private val serverPath: String, pr
                     require(!name.equals("Sec-WebSocket-Protocol", true)) { "RPC protocol header is reserved" }
                     header(name, value)
                     }
-    }.header("Sec-WebSocket-Protocol", RPC_STREAM_PROTOCOL).build(), object : WebSocketListener() {
+    }.header("Sec-WebSocket-Protocol", "$RPC_STREAM_PROTOCOL, $RPC_STATUS_DETAILS_PROTOCOL").build(), object : WebSocketListener() {
                     override fun onOpen(webSocket: WebSocket, response: Response) {
                         halfCloseSupported = response.header("Sec-WebSocket-Protocol") == RPC_STREAM_PROTOCOL
                         ready.complete(Unit)
@@ -168,11 +170,13 @@ actual class HttpRpcClient actual constructor(private val serverPath: String, pr
                     override fun onClosed(webSocket: WebSocket, code: Int, reason: String) { finish(code, reason) }
                     override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                         val status = response?.takeIf { it.code >= 400 }?.let { Status.fromHTTPCode(it.code, it.message, it.header(RPC_STATUS_HEADER)) }
-                        fail(webSocket, error(status?.code ?: Codes.UNAVAILABLE, status?.message ?: "WebSocket transport failed", t))
+                        fail(webSocket, RpcResponseException(url, "WS", status?.code ?: Codes.UNAVAILABLE, status?.message ?: "WebSocket transport failed", t,
+                            status?.let { RpcStatusDetails.decodeHeader(response.header(RPC_STATUS_DETAILS_HEADER), it.code) }))
                         response?.body?.close()
                     }
                     override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
                         if (inbound.isClosedForSend) return
+                        if (statusMarker != null) { fail(webSocket, error(Codes.INVALID_ARGUMENT, "Binary RPC frame after status marker")); return }
                         val count = bytes.size.toLong()
                         if (count > byteLimit) { fail(webSocket, error(Codes.RESOURCE_EXHAUSTED, "RPC frame exceeds byte limit")); return }
                         val reserved = queuedBytes.addAndGet(count)
@@ -187,7 +191,9 @@ actual class HttpRpcClient actual constructor(private val serverPath: String, pr
                         }
                     }
                     override fun onMessage(webSocket: WebSocket, text: String) {
-                        fail(webSocket, error(Codes.INVALID_ARGUMENT, "Expected a binary RPC response"))
+                        // One status marker may precede the error close; any other text is a protocol error.
+                        if (statusMarker == null && RpcStatusDetails.isMarker(text)) statusMarker = text
+                        else fail(webSocket, error(Codes.INVALID_ARGUMENT, "Expected a binary RPC response"))
                     }
                 })
                 ready.await()

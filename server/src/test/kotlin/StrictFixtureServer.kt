@@ -1,6 +1,16 @@
+import com.latenighthack.ktbuf.conformance.v1.AllTypes
 import com.latenighthack.ktbuf.conformance.v1.ConformanceServer
+import com.latenighthack.ktbuf.net.GrpcRequestContext
+import com.latenighthack.ktbuf.net.RpcResponseException
+import com.latenighthack.ktbuf.net.StreamControlEvent
+import com.latenighthack.ktbuf.proto.Codes
+import com.latenighthack.ktbuf.proto.rpcHeader
+import com.latenighthack.ktbuf.wkt.ErrorInfo
+import com.latenighthack.ktbuf.wkt.ProtoAny
+import com.latenighthack.ktbuf.wkt.RpcStatus
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 import com.latenighthack.ktbuf.net.RPC_STREAM_PROTOCOL
-import com.latenighthack.ktbuf.proto.RPC_STATUS_HEADER
 import com.latenighthack.ktbuf.server.defaultServer
 import com.latenighthack.ktbuf.server.serveAll
 import io.ktor.http.HttpHeaders
@@ -37,7 +47,7 @@ fun main(args: Array<String>): Unit = runBlocking {
             allowHeader(HttpHeaders.ContentType)
             allowHeader(HttpHeaders.Authorization)
             allowHeader("x-caller")
-            exposeHeader(RPC_STATUS_HEADER)
+            // No exposeHeader here: the production server must expose its status headers itself.
         }
         if (strict) {
             intercept(ApplicationCallPipeline.Plugins) {
@@ -52,9 +62,39 @@ fun main(args: Array<String>): Unit = runBlocking {
                 }
             }
         }
-        routing { serveAll(ConformanceTestServer(frameCount = 3), ConformanceServer.Descriptor) }
+        routing {
+            serveAll(DetailsConformanceServer(), ConformanceServer.Descriptor) { context ->
+                if (context.headers.rpcHeader(DETAILS_REJECT_HEADER) != null) throw detailsException(Codes.PERMISSION_DENIED)
+                context
+            }
+        }
     }
     println("http://127.0.0.1:${server.engine.resolvedConnectors().first().port}")
     System.out.flush()
     try { awaitCancellation() } finally { server.stop() }
+}
+
+/** A request whose `fString` equals this makes the fixture fail with [detailsException]. */
+const val DETAILS_TRIGGER = "details"
+
+/** A handshake carrying this header is rejected by the fixture's context processor with details. */
+const val DETAILS_REJECT_HEADER = "x-reject"
+
+/** Same bytes as `StatusGoldens.StatusWithErrorInfo` but with the code of the failing call. */
+fun detailsStatus(code: Codes) = RpcStatus(
+    code.value, "owner mismatch",
+    listOf(ProtoAny("type.googleapis.com/google.rpc.ErrorInfo", ErrorInfo("OWNER_MISMATCH", "basket.example", mapOf("b" to "2", "a" to "1")).encode()))
+)
+
+fun detailsException(code: Codes = Codes.FAILED_PRECONDITION) =
+    RpcResponseException("", "POST", code, "owner mismatch", status = detailsStatus(code))
+
+class DetailsConformanceServer(private val inner: ConformanceServer = ConformanceTestServer(frameCount = 3)) : ConformanceServer by inner {
+    override suspend fun unary(context: GrpcRequestContext, request: AllTypes): AllTypes {
+        if (request.fString == DETAILS_TRIGGER) throw detailsException()
+        return inner.unary(context, request)
+    }
+
+    override fun serverStream(context: GrpcRequestContext, request: AllTypes): Flow<StreamControlEvent<AllTypes>> =
+        if (request.fString == DETAILS_TRIGGER) flow { throw detailsException() } else inner.serverStream(context, request)
 }

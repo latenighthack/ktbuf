@@ -37,11 +37,12 @@ class AuthenticationRegressionTests {
             assertTrue(error is RpcResponseException)
             assertEquals(1,checks.get())
             for (index in 1..3) {
-                val socket=java.net.http.HttpClient.newHttpClient().newWebSocketBuilder().buildAsync(
+                // The processor runs before the upgrade, so the handshake itself is rejected.
+                val handshake=runCatching { java.net.http.HttpClient.newHttpClient().newWebSocketBuilder().buildAsync(
                     URI("ws://127.0.0.1:${server.port}/api/auth.Test/Route$index"), object:WebSocket.Listener {}
-                ).get()
-                try { withTimeout(3000) { while(checks.get()!=index+1) delay(1) } }
-                finally { socket.abort() }
+                ).get() }
+                assertTrue(handshake.isFailure,"an unauthenticated handshake must not upgrade")
+                withTimeout(3000) { while(checks.get()!=index+1) delay(1) }
             }
             assertEquals(4,checks.get())
             assertEquals(0,parses.get(),"unauthenticated input must never reach protobuf decoding")

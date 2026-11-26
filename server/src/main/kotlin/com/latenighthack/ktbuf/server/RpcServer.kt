@@ -61,6 +61,8 @@ public suspend fun runServer(extensions: Application.() -> Unit) {
         install(CORS) {
             allowHost("*")
             allowHeader(HttpHeaders.ContentType)
+            exposeHeader(com.latenighthack.ktbuf.proto.RPC_STATUS_HEADER)
+            exposeHeader(com.latenighthack.ktbuf.proto.RPC_STATUS_DETAILS_HEADER)
         }
 
         extensions()

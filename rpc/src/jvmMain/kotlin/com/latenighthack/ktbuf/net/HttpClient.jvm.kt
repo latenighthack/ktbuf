@@ -53,7 +53,8 @@ actual class PlatformHttpClient: HttpClient {
                                 (statusHeader != null && Status.fromHTTPCode(response.code, null, statusHeader).code != Codes.OK)) {
                                 val errorMessage = response.body!!.string()
                                 val status = Status.fromHTTPCode(response.code, errorMessage, statusHeader)
-                                throw RpcResponseException(url, method, status.code, status.message, RuntimeException(errorMessage))
+                                throw RpcResponseException(url, method, status.code, status.message, RuntimeException(errorMessage),
+                                    com.latenighthack.ktbuf.proto.RpcStatusDetails.decodeHeader(response.header(com.latenighthack.ktbuf.proto.RPC_STATUS_DETAILS_HEADER), status.code))
                             } else {
                                 response.body!!.bytes()
                             }

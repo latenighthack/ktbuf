@@ -851,6 +851,19 @@ The body is a UTF-8 error message. The client decides the code like this:
 The server always sends `grpc-status`, and chooses the HTTP status with `Codes.toHttpCode()` (the inverse of this
 table). There are no trailers.
 
+**Structured error details.** An error can also carry a serialized `google.rpc.Status` (for example with a
+`google.rpc.ErrorInfo` reason and domain) in the `grpc-status-details-bin` response header, encoded as standard
+base64 (RFC 4648 section 4) without padding, as gRPC does. Decoders accept padded or unpadded input. Throw
+`RpcResponseException(..., status = RpcStatus(...))` from a server handler to send it; clients expose it as
+`RpcResponseException.status` (and `errorInfo`, which is null rather than throwing on a malformed `ErrorInfo`).
+The server forces `status.code` to match the exception's code, and every unary response sets
+`Access-Control-Expose-Headers: grpc-status, grpc-status-details-bin` so browsers can read both.
+
+The header is advisory and bounded: the encoded value may be at most 8 KiB (`MAX_STATUS_DETAILS_HEADER_BYTES`). A
+sender whose status exceeds that omits the header. A receiver that finds the header absent, oversized, not valid
+base64, not a valid `Status`, or with a `code` different from `grpc-status` ignores it, and the call fails with the
+code and message alone (`status == null`). Details are never a reason to fail a call.
+
 ### Streaming calls over WebSockets
 
 Each streaming call opens its own WebSocket. Calls are never multiplexed onto one connection.
@@ -878,6 +891,23 @@ streaming route. Browsers fail the handshake if an offered subprotocol is not se
 too. Once it is negotiated, the client may send the half-close marker described below. If the handshake is rejected with an HTTP status ≥ 400 (for example a gateway's `401`), the status and
 any `grpc-status` header are mapped exactly as for unary calls.
 
+**Status details over WebSockets.** Close frames cannot carry a `Status`, so a client that understands details
+offers a second subprotocol token, `ktbuf.status-details.v1`, after the first: `Sec-WebSocket-Protocol:
+ktbuf.stream.v1, ktbuf.status-details.v1`. The server still selects only `ktbuf.stream.v1`. If the call fails with
+details, a server that selected `ktbuf.stream.v1` and saw the capability token sends exactly one text frame,
+`ktbuf.status:<base64 Status>` (same base64 as the header, at most 16 KiB including the prefix,
+`MAX_STATUS_MARKER_BYTES`), immediately before the close frame, which is unchanged. A server never sends the marker
+otherwise, because older clients treat any text frame as a protocol error. A client accepts at most one marker; it
+attaches it to the failure derived from the close code if it decodes and its code matches, and otherwise
+ignores it. Any other text frame, a second marker, or a binary frame after the marker is a protocol error
+(`INVALID_ARGUMENT`).
+
+When `contextProcessor` (for example authentication) throws `RpcResponseException` on a streaming route, the
+server rejects the upgrade request itself with the HTTP status for that code plus `grpc-status` and
+`grpc-status-details-bin`, instead of upgrading and closing. JVM, Android, Apple and Node clients decode those
+details. Browsers cannot: the `WebSocket` API exposes nothing about a rejected upgrade, so they report `UNAVAILABLE`
+without details.
+
 **Frames**
 
 | Direction | Frame | Meaning |
@@ -885,7 +915,8 @@ any `grpc-status` header are mapped exactly as for unary calls.
 | client → server | Binary | One encoded request message. |
 | client → server | Text `ktbuf.requests.end` | Request half-close: no more requests will follow. Only valid if `ktbuf.stream.v1` was negotiated. |
 | server → client | Binary | One encoded response message. |
-| server → client | Text | Protocol error. The client fails the call with `INVALID_ARGUMENT`. |
+| server → client | Text `ktbuf.status:…` | Optional status marker, at most once, directly before an error Close (see above). |
+| server → client | Other text | Protocol error. The client fails the call with `INVALID_ARGUMENT`. |
 | either | Close | End of the call. The close code carries the status. |
 
 **Close codes**

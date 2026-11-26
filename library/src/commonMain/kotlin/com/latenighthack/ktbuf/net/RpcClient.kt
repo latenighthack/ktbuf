@@ -3,6 +3,8 @@ package com.latenighthack.ktbuf.net
 import com.latenighthack.ktbuf.ProtobufReader
 import com.latenighthack.ktbuf.ProtobufWriter
 import com.latenighthack.ktbuf.proto.Codes
+import com.latenighthack.ktbuf.wkt.ErrorInfo
+import com.latenighthack.ktbuf.wkt.RpcStatus
 import kotlinx.coroutines.flow.Flow
 
 private fun String.urlComponent(): String = buildString {
@@ -194,7 +196,27 @@ class InterceptingRpcClient(
 
 }
 
-class RpcResponseException(val path: String, val verb: String, val code: Codes, val errorMessage: String, cause: Throwable? = null) : Exception("$verb - $code: $path (${errorMessage.trim()})", cause) {
+/**
+ * An RPC failure. [status] carries the peer's google.rpc.Status (details such as ErrorInfo) when it sent one that
+ * decoded and matched [code]; otherwise it is null and only the code and message are available. On the server,
+ * throw it with a [status] to send details to the client.
+ */
+class RpcResponseException(
+    val path: String,
+    val verb: String,
+    val code: Codes,
+    val errorMessage: String,
+    cause: Throwable? = null,
+    val status: RpcStatus? = null
+) : Exception("$verb - $code: $path (${errorMessage.trim()})", cause) {
+    /** Source- and binary-compatible with the constructor that predates [status]. */
+    constructor(path: String, verb: String, code: Codes, errorMessage: String, cause: Throwable? = null) :
+        this(path, verb, code, errorMessage, cause, null)
+
+    /** The first google.rpc.ErrorInfo in [status]; null when absent or malformed. */
+    val errorInfo: ErrorInfo?
+        get() = status?.details?.firstNotNullOfOrNull { runCatching { it.unpackErrorInfo() }.getOrNull() }
+
     fun retriable(): Boolean = code.retriable()
 }
 

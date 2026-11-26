@@ -90,7 +90,7 @@ actual class HttpRpcClient actual constructor(private val serverPath: String, pr
             val url = if (useApiGateway) method.toApiGatewayPath(base) else method.toPath(base)
             val request = NSMutableURLRequest.requestWithURL(requireNotNull(NSURL.URLWithString(url))).apply {
                 headers.forEach { (name,value) -> setValue(value, forHTTPHeaderField = name) }
-                setValue(RPC_STREAM_PROTOCOL, forHTTPHeaderField = "Sec-WebSocket-Protocol")
+                setValue("$RPC_STREAM_PROTOCOL, $RPC_STATUS_DETAILS_PROTOCOL", forHTTPHeaderField = "Sec-WebSocket-Protocol")
             }
             val ready = CompletableDeferred<Unit>()
             val inbound = Channel<ByteArray>(64)
@@ -98,6 +98,7 @@ actual class HttpRpcClient actual constructor(private val serverPath: String, pr
             val selectedProtocol = AtomicReference<String?>(null)
             val terminal = AtomicReference<Throwable?>(null)
             val closeStatus = AtomicReference<Status?>(null)
+            val statusMarker = AtomicReference<String?>(null)
             val queuedBytes = AtomicReference(0L)
             val byteLimit = com.latenighthack.ktbuf.ProtobufLimits().maxMessageBytes.toLong()
             lateinit var task: NSURLSessionWebSocketTask
@@ -112,7 +113,7 @@ actual class HttpRpcClient actual constructor(private val serverPath: String, pr
             fun socketError(error: NSError): Throwable {
                 val status = closeStatus.value ?: task.closeCode.toInt().takeIf { it != 0 }?.let { Status.fromWSCode(it, task.closeReason?.toByteArray()?.decodeToString()) }
                 return if (status != null) {
-                    if (status.code == Codes.OK) kotlinx.coroutines.channels.ClosedReceiveChannelException("RPC response EOF") else failure(status.code, status.message)
+                    if (status.code == Codes.OK) kotlinx.coroutines.channels.ClosedReceiveChannelException("RPC response EOF") else RpcResponseException(url, "WS", status.code, status.message, null, RpcStatusDetails.decodeMarker(statusMarker.value, status.code))
                 } else error.rpcFailure(url, "WS", task.response)
             }
             val delegate = object : NSObject(), NSURLSessionWebSocketDelegateProtocol {
@@ -144,6 +145,13 @@ actual class HttpRpcClient actual constructor(private val serverPath: String, pr
                             stop(if (cause is kotlinx.coroutines.channels.ClosedReceiveChannelException) null else cause)
                         } else {
                             val result = runCatching {
+                                val text = message?.string
+                                if (message?.data == null && text != null && statusMarker.value == null && RpcStatusDetails.isMarker(text)) {
+                                    // One status marker may precede the error close; the next frame must be the close.
+                                    statusMarker.value = text
+                                    return@runCatching
+                                }
+                                if (statusMarker.value != null) throw failure(Codes.INVALID_ARGUMENT, "RPC frame after status marker")
                                 val data = message?.data ?: throw failure(Codes.INVALID_ARGUMENT, "Expected a binary RPC response")
                                 val bytes = data.toByteArray()
                                 val previous = queuedBytes.getAndUpdate { this + bytes.size }

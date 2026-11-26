@@ -10,9 +10,11 @@ import platform.Foundation.*
 internal class NativeTransportException(val domain: String?, val nativeCode: Long, message: String) : Exception("$domain ($nativeCode): $message")
 internal fun NSError.rpcFailure(url: String, method: String, response: NSURLResponse? = null): RpcResponseException {
     val http = response as? NSHTTPURLResponse
-    val status = if (http != null && http.statusCode >= 400) Status.fromHTTPCode(http.statusCode.toInt(), http.statusCode.toString(), http.allHeaderFields.mapKeys { it.key.toString() }.mapValues { it.value.toString() }.rpcHeader(RPC_STATUS_HEADER)) else null
+    val headers = http?.allHeaderFields?.mapKeys { it.key.toString() }?.mapValues { it.value.toString() }
+    val status = if (http != null && headers != null && http.statusCode >= 400) Status.fromHTTPCode(http.statusCode.toInt(), http.statusCode.toString(), headers.rpcHeader(RPC_STATUS_HEADER)) else null
     val message = localizedDescription
-    return RpcResponseException(url, method, status?.code ?: nativeTransportCode(domain, code), status?.message ?: message, NativeTransportException(domain, code, message))
+    return RpcResponseException(url, method, status?.code ?: nativeTransportCode(domain, code), status?.message ?: message, NativeTransportException(domain, code, message),
+        status?.let { RpcStatusDetails.decodeHeader(headers?.rpcHeader(RPC_STATUS_DETAILS_HEADER), it.code) })
 }
 
 internal suspend fun performNativeHttpRequest(url: String, method: String, bytes: ByteArray, headers: Map<String,String>,
@@ -33,7 +35,7 @@ internal suspend fun performNativeHttpRequest(url: String, method: String, bytes
             val statusHeader = responseHeaders.rpcHeader(RPC_STATUS_HEADER)
             if (http.statusCode.toInt() !in 200..299 || (statusHeader != null && Status.fromHTTPCode(http.statusCode.toInt(), null, statusHeader).code != Codes.OK)) {
                 val status = Status.fromHTTPCode(http.statusCode.toInt(), result.decodeToString(), responseHeaders.rpcHeader(RPC_STATUS_HEADER))
-                throw RpcResponseException(url, method, status.code, status.message)
+                throw RpcResponseException(url, method, status.code, status.message, null, RpcStatusDetails.decodeHeader(responseHeaders.rpcHeader(RPC_STATUS_DETAILS_HEADER), status.code))
             }
             RpcResponse(result, responseHeaders)
         })

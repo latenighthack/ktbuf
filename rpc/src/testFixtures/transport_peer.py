@@ -15,6 +15,26 @@ handshakes = {}
 lock = threading.Lock()
 PROTOCOL = "ktbuf.stream.v1"
 END = "ktbuf.requests.end"
+CAPABILITY = "ktbuf.status-details.v1"
+MARKER = "ktbuf.status:"
+# StatusGoldens.ErrorInfoAlone / StatusWithErrorInfoBase64Unpadded (from Go).
+ERROR_INFO = bytes.fromhex("0a0e4f574e45525f4d49534d41544348120e6261736b65742e6578616d706c651a060a01611201311a060a0162120132")
+GOLDEN_UNPADDED = "CAkSDm93bmVyIG1pc21hdGNoGlwKKHR5cGUuZ29vZ2xlYXBpcy5jb20vZ29vZ2xlLnJwYy5FcnJvckluZm8SMAoOT1dORVJfTUlTTUFUQ0gSDmJhc2tldC5leGFtcGxlGgYKAWESATEaBgoBYhIBMg"
+
+def varint(value):
+    out = b""
+    while value > 0x7f:
+        out += bytes([value & 0x7f | 0x80]); value >>= 7
+    return out + bytes([value])
+
+def status_details(code):
+    """google.rpc.Status(code, "owner mismatch", [Any(ErrorInfo)]), unpadded base64; for code 9 identical to the Go golden."""
+    any_bytes = b"\x0a" + varint(len(b"type.googleapis.com/google.rpc.ErrorInfo")) + b"type.googleapis.com/google.rpc.ErrorInfo" + b"\x12" + varint(len(ERROR_INFO)) + ERROR_INFO
+    message = b"owner mismatch"
+    status = b"\x08" + varint(code) + b"\x12" + varint(len(message)) + message + b"\x1a" + varint(len(any_bytes)) + any_bytes
+    return base64.b64encode(status).decode().rstrip("=")
+
+assert status_details(9) == GOLDEN_UNPADDED
 
 class Peer(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
@@ -23,7 +43,7 @@ class Peer(BaseHTTPRequestHandler):
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Headers", "authorization, content-type, x-caller")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-        self.send_header("Access-Control-Expose-Headers", "grpc-status, x-colon, x-repeat, x-empty")
+        self.send_header("Access-Control-Expose-Headers", "grpc-status, x-colon, x-repeat, x-empty, grpc-status-details-bin")
     def reply(self, code, body=b"", headers=()):
         self.send_response(code)
         self.cors()
@@ -61,7 +81,13 @@ class Peer(BaseHTTPRequestHandler):
                         return
                 self.reply(200, body)
             elif parsed.path.endswith("/Error"):
-                self.reply(409, b"arbitrary error detail", [("grpc-status", "6")])
+                self.reply(409, b"arbitrary error detail", [("grpc-status", "6"), ("grpc-status-details-bin", status_details(6))])
+            elif parsed.path.endswith("/MismatchedDetails"):
+                self.reply(409, b"arbitrary error detail", [("grpc-status", "6"), ("grpc-status-details-bin", status_details(9))])
+            elif parsed.path.endswith("/MalformedDetails"):
+                self.reply(409, b"arbitrary error detail", [("grpc-status", "6"), ("grpc-status-details-bin", "!!!not-base64!!!")])
+            elif parsed.path.endswith("/GarbageDetails"):
+                self.reply(409, b"arbitrary error detail", [("grpc-status", "6"), ("grpc-status-details-bin", "/////w")])
             else:
                 self.reply(200, body, [("X-Colon", "value:with:colons"), ("X-Repeat", "first"), ("X-Repeat", "second"), ("X-Empty", "")])
         except (OSError, BrokenPipeError):
@@ -83,7 +109,7 @@ class Peer(BaseHTTPRequestHandler):
         parsed = urlsplit(self.path)
         identifier = parse_qs(parsed.query).get("id", [""])[0]
         if parsed.path.endswith("/FailHandshake"):
-            self.reply(403, b"denied", [("grpc-status", "7")]); return
+            self.reply(403, b"denied", [("grpc-status", "7"), ("grpc-status-details-bin", status_details(7))]); return
         accept = base64.b64encode(hashlib.sha1((self.headers["Sec-WebSocket-Key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()).decode()
         self.send_response(101)
         self.send_header("Upgrade", "websocket")
@@ -104,6 +130,7 @@ class Peer(BaseHTTPRequestHandler):
             elif parsed.path.endswith("/Text"):
                 self.frame(1, b"not protobuf")
             elif parsed.path.endswith("/Error"):
+                if CAPABILITY in offered: self.frame(1, (MARKER + status_details(13)).encode())
                 self.frame(8, struct.pack("!H", 4013) + b"arbitrary error detail")
             while True:
                 first, second = self.exact(2)

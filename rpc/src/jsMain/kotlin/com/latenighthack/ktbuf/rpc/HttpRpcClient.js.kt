@@ -43,6 +43,7 @@ actual class HttpRpcClient actual constructor(private val serverPath: String, pr
         private var queuedBytes = 0
         private var outboundClosed = false
         private var failure: Throwable? = null
+        private var statusMarker: String? = null
         private fun error(code: Codes, message: String) = RpcResponseException(socket.url, "WS", code, message)
         private fun fail(cause: Throwable) {
             if (failure == null) failure = cause
@@ -56,18 +57,35 @@ actual class HttpRpcClient actual constructor(private val serverPath: String, pr
             socket.onclose = { event ->
                 val closed = event.asDynamic()
                 val status = Status.fromWSCode(closed.code as? Int ?: 1006, closed.reason as? String)
-                val cause = if (status.code == Codes.OK) null else error(status.code, status.message)
+                val cause = if (status.code == Codes.OK) null else RpcResponseException(socket.url, "WS", status.code, status.message, null, RpcStatusDetails.decodeMarker(statusMarker, status.code))
                 if (cause != null && failure == null) failure = cause
                 if (!ready.isCompleted) ready.completeExceptionally(cause ?: error(Codes.UNAVAILABLE, "Socket closed before opening"))
                 inbound.close(cause)
                 Unit
+            }
+            if (isNode) {
+                // Node's ws exposes the rejected upgrade response; browsers expose nothing, so they stay UNAVAILABLE.
+                socket.asDynamic().on("unexpected-response") { request: dynamic, response: dynamic ->
+                    val code = (response.statusCode as Int)
+                    val headers = HashMap<String, String>()
+                    for (name in js("Object.keys(response.headers)").unsafeCast<Array<String>>()) headers[name] = response.headers[name].toString()
+                    val status = if (code >= 400) Status.fromHTTPCode(code, response.statusMessage as? String, headers.rpcHeader(RPC_STATUS_HEADER)) else null
+                    fail(RpcResponseException(socket.url, "WS", status?.code ?: Codes.UNAVAILABLE, status?.message ?: "Unexpected server response: $code", null,
+                        status?.let { RpcStatusDetails.decodeHeader(headers.rpcHeader(RPC_STATUS_DETAILS_HEADER), it.code) }))
+                    response.resume()
+                    request.destroy()
+                }
             }
             socket.onerror = { event ->
                 fail(error(Codes.UNAVAILABLE, event.asDynamic().message as? String ?: "WebSocket transport failed"))
             }
             socket.onmessage = { event ->
                 val data = event.data
-                if (!(js("data instanceof ArrayBuffer") as Boolean)) fail(error(Codes.INVALID_ARGUMENT, "Expected a binary RPC response"))
+                if (js("typeof data === 'string'") as Boolean && statusMarker == null && RpcStatusDetails.isMarker(data as String)) {
+                    // One status marker may precede the error close; any other text is a protocol error.
+                    statusMarker = data as String
+                } else if (statusMarker != null) fail(error(Codes.INVALID_ARGUMENT, "RPC frame after status marker"))
+                else if (!(js("data instanceof ArrayBuffer") as Boolean)) fail(error(Codes.INVALID_ARGUMENT, "Expected a binary RPC response"))
                 else {
                     val bytes = Int8Array(data as ArrayBuffer).unsafeCast<ByteArray>()
                     if (bytes.size > byteLimit - queuedBytes) fail(error(Codes.RESOURCE_EXHAUSTED, "RPC response queue exceeds byte limit"))
@@ -124,7 +142,7 @@ actual class HttpRpcClient actual constructor(private val serverPath: String, pr
             require(headers.keys.none { it.equals("Sec-WebSocket-Protocol", true) }) { "RPC protocol header is reserved" }
             val base = rpcWebSocketBaseUrl(serverPath)
             val url = if (useApiGateway) method.toApiGatewayPath(base) else method.toPath(base)
-            val protocols = arrayOf(RPC_STREAM_PROTOCOL)
+            val protocols = arrayOf(RPC_STREAM_PROTOCOL, RPC_STATUS_DETAILS_PROTOCOL)
             val socket = if (isNode) {
                 val socketConstructor = js("require('ws')")
                 val headerObject = js("({})")
