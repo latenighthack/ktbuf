@@ -42,6 +42,7 @@ All artifacts are published to Maven Central under the group `com.latenighthack.
 | `ktbuf-library` | Kotlin Multiplatform | Wire codec (`ProtobufReader` / `ProtobufWriter`), byte buffers, Base64URL, `RpcClient` interfaces, the `GrpcService` stub base class, status codes. |
 | `ktbuf-rpc` | Kotlin Multiplatform | `HttpRpcClient` (HTTP + WebSocket transport), `PlatformHttpClient`, retry/backoff helpers. |
 | `ktbuf-patch` | Kotlin Multiplatform | Field-path edits applied directly to encoded bytes. |
+| `ktbuf-validate` | Kotlin Multiplatform | Runtime for generated `buf.validate` code (`Violation`, `ProtoValidationException`, `ValidationClock`). Only needed when generating with `validate=true`; see [Optional validation](#optional-validation-bufvalidate). |
 | `ktbuf-server` | JVM (JDK 17) | Ktor routing for generated services: `serveAll`, `runServer`, `defaultServer`. |
 | `ktbuf-test` | JVM | `TestServer`, `runTestWithServer`, `StubRpcClient`. |
 
@@ -320,6 +321,69 @@ val parsed = AllTypes.parseFrom(bytes, limits)
 When a limit is exceeded, parsing throws `ProtobufLimitException` (a subclass of `IllegalArgumentException`). Malformed
 input throws `IllegalArgumentException` or `IndexOutOfBoundsException`. Invalid UTF-8 in a `string` field is rejected.
 
+#### Strict decoding
+
+By default, decoding is lenient: unknown fields are kept in `unknownFields` and re-emitted on encode, and unknown enum
+values are preserved. For input that must match your schema exactly, decode strictly:
+
+```kotlin
+import com.latenighthack.ktbuf.ProtobufDecodeOptions
+import com.latenighthack.ktbuf.ProtobufStrictDecodeException
+import com.latenighthack.ktbuf.conformance.v1.decodeStrict
+import com.latenighthack.ktbuf.conformance.v1.parseFrom
+
+try {
+    val msg = AllTypes.decodeStrict(bytes)
+    // equivalent: AllTypes.parseFrom(bytes, ProtobufDecodeOptions.Strict)
+} catch (e: ProtobufStrictDecodeException) {
+    println("rejected field ${e.fieldNumber} at depth ${e.depth}")
+}
+
+// Individual flags:
+val options = ProtobufDecodeOptions(rejectUnknownFields = true, rejectUnknownEnumValues = false)
+val parsed = AllTypes.parseFrom(bytes, options)
+```
+
+`ProtobufDecodeOptions.Strict` sets both `rejectUnknownFields` and `rejectUnknownEnumValues`. Strict decoding rejects:
+
+- unknown fields at any depth: in nested messages, repeated elements, map entries and map values, and groups;
+- a known field number that arrives with the wrong wire type;
+- (with `rejectUnknownEnumValues`) an enum value that has no declared constant.
+
+`ProtobufStrictDecodeException` (an `IllegalArgumentException`) carries `fieldNumber` and `depth`. Default decoding is
+unchanged. Unknown-field rejection is enforced by the runtime reader, so it also works with code from older generators.
+Unknown-enum rejection needs code regenerated with a current generator. A custom `ProtobufReader` implementation must
+override `rejectUnknownFields` and `rejectUnknownEnumValues`.
+
+#### Deterministic encoding
+
+```kotlin
+import com.latenighthack.ktbuf.ProtobufEncodeOptions
+import com.latenighthack.ktbuf.conformance.v1.toByteArray
+import com.latenighthack.ktbuf.conformance.v1.toDeterministicByteArray
+
+val a: ByteArray = msg.toDeterministicByteArray()
+val b: ByteArray = msg.toByteArray(ProtobufEncodeOptions.Deterministic)   // same bytes
+```
+
+Deterministic encoding matches Go's `proto.MarshalOptions{Deterministic: true}` byte for byte:
+
+- Map entries are sorted by key at every depth: `bool` `false` before `true`, signed integers numerically, unsigned
+  integers numerically, and strings by UTF-8 byte order. That differs from Kotlin's `String.compareTo` for supplementary
+  characters; the runtime uses `ProtoKeyOrder`.
+- Known fields are written in ascending field-number order, oneof members included.
+- Proto3 implicit-presence fields at their default value are omitted, as in normal encoding. KtBuf does not support
+  `optional` (explicit presence).
+- Unknown fields are re-emitted verbatim after the known fields, in the order they were stored. Their internal order is
+  not normalised.
+- Repeated fields keep their element order.
+
+Equality with Go is tested against goldens produced by Go (`tools/go-goldens`).
+
+As with Go, determinism is guaranteed only for the same schema and library version. It is not canonicalisation: two
+different encodings of the same message can still exist (for example, differently ordered unknown fields). If you
+sign or hash messages, verify the exact bytes you received rather than re-encoding them.
+
 ### Field semantics
 
 | Feature | Kotlin representation and behavior |
@@ -573,6 +637,19 @@ code:
 | `PERMISSION_DENIED` | 7 | | | `UNAUTHENTICATED` | 16 | |
 | `RESOURCE_EXHAUSTED` | 8 | ✓ | | `CLIENT_TIMEOUT` | 100 | ✓ |
 
+A server can attach a `google.rpc.Status` with details. It is available as `e.status`
+(`com.latenighthack.ktbuf.wkt.RpcStatus`, with `code`, `message` and `details`), and `e.errorInfo` returns the first
+`google.rpc.ErrorInfo` in it:
+
+```kotlin
+catch (e: RpcResponseException) {
+    val info = e.errorInfo
+    println("${info?.reason} ${info?.domain} ${info?.metadata}")
+}
+```
+
+`status` and `errorInfo` are `null` when the server sent no details or they were malformed.
+
 How errors surface on each platform:
 
 - On JVM and Android, a network failure before any response arrives (DNS, connection refused, TLS) is thrown as the
@@ -798,6 +875,22 @@ larger than `maxMessageBytes` are rejected while they are being read, and WebSoc
 | Response exceeds the same limits when encoded | `400`, `grpc-status: 11` (`OUT_OF_RANGE`) | `4011` |
 | Malformed protobuf request | `400`, `grpc-status: 3` | `4003` |
 | Any other exception (logged) | `500`, `grpc-status: 13`, body `Internal server error` | `4013` |
+
+To send `google.rpc.Status` details to the client, pass a `status`:
+
+```kotlin
+import com.latenighthack.ktbuf.wkt.ErrorInfo
+import com.latenighthack.ktbuf.wkt.RpcStatus
+
+throw RpcResponseException(
+    path, verb, Codes.FAILED_PRECONDITION, "quota exceeded",
+    status = RpcStatus(
+        code = Codes.FAILED_PRECONDITION.value,
+        message = "quota exceeded",
+        details = listOf(ErrorInfo(reason = "QUOTA", domain = "example.com").toAny()),
+    ),
+)
+```
 
 ### In-process calls
 
@@ -1152,11 +1245,14 @@ val updated = RootMessage.fromByteArray(original.toByteArray().applyChanges(patc
 | `library/` | Wire codec and RPC interfaces (published). |
 | `rpc/` | Platform transports and backoff (published). |
 | `patch/` | Byte-level patching (published). |
+| `validate/` | Runtime for generated `buf.validate` code, `ktbuf-validate` (published). |
 | `server/` | Ktor server (published). |
 | `test/` | Test helpers (published). |
 | `conformance/` | Unpublished. Generated code from `conformance.proto`, checked against wire goldens on every target. |
 | `android-consumer/` | Unpublished Android app that checks the published API compiles and packages at `minSdk` 24. |
 | `tools/` | Python scripts that regenerate the golden byte fixtures using the reference protobuf runtime. |
+| `tools/go-goldens/` | Go module that generates the deterministic-encoding and `google.rpc.Status` goldens with Go's protobuf. |
+| `tools/protovalidate-goldens/` | Go module that generates the `buf.validate` goldens with Go protovalidate. |
 | `scripts/` | Validation scripts used by CI. |
 | `review/` | Dated correctness and security review reports (historical). |
 
@@ -1194,7 +1290,7 @@ python3 scripts/test-codegen-inputs.py --plugin /absolute/path/protoc-gen-kt
 
 ## Releasing
 
-Version and group are set in the root `build.gradle.kts` (`com.latenighthack.ktbuf`, currently `1.1.15`). Publishing
+Version and group are set in the root `build.gradle.kts` (`com.latenighthack.ktbuf`). Publishing
 uses the `com.vanniktech.maven.publish` plugin against the Maven Central portal.
 
 1. Bump `version` in `build.gradle.kts` and merge to `main`. The **Runtime and generated consumers** workflow
@@ -1205,7 +1301,7 @@ uses the `com.vanniktech.maven.publish` plugin against the Maven Central portal.
 2. Push a tag `v<version>` (e.g. `v1.1.15`). `.github/workflows/release.yml`:
    - reruns the full validation workflow;
    - checks that the tag matches the project version;
-   - publishes `ktbuf-library`, `ktbuf-rpc`, `ktbuf-patch`, `ktbuf-server` and `ktbuf-test` with
+   - publishes `ktbuf-library`, `ktbuf-validate`, `ktbuf-rpc`, `ktbuf-patch`, `ktbuf-server` and `ktbuf-test` with
      `publishToMavenCentral`. Artifacts are signed and released automatically using the `MAVEN_CENTRAL_*` and
      `SIGNING_*` repository secrets.
 
