@@ -15,6 +15,7 @@ dependencyResolutionManagement {
 
 rootProject.name = "ktbuf"
 include(":library")
+include(":validate")
 include(":rpc")
 include(":server")
 include(":test")

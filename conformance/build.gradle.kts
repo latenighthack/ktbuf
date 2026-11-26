@@ -11,6 +11,9 @@ plugins {
 
 // Shared generation tracks both executable contents and imported schemas.
 extra["protobufSourceDir"] = "src/commonMain/proto"
+// validation.proto imports buf/validate/validate.proto, which is proto2: it is an include only.
+extra["protobufValidate"] = true
+extra["protobufIncludeDirs"] = listOf("src/protoInclude")
 apply(from = rootProject.file("gradle/protobuf-codegen.gradle"))
 val generateProtoKotlin = tasks.named("generateProtoKotlin")
 
@@ -43,6 +46,7 @@ kotlin {
             dependencies {
                 implementation(libs.kotlinx.coroutines.core)
                 api(project(":library"))
+                implementation(project(":validate"))
             }
         }
         val commonTest by getting {

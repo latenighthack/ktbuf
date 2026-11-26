@@ -156,6 +156,10 @@ kotlin {
 | `-PprotoIncludeDirs=dirA:dirB` | Extra `-I` include directories, separated by the platform path separator. |
 | `-PprotoSourceDir=...` / `-PprotoOutputDir=...` | Override the source and output directories. |
 
+Per-project `extra[...]` settings (set before applying the script): `protobufSourceDir` (required), `protobufValidate`
+(default `false`; passes `--kt_opt=validate=true`, see below) and `protobufIncludeDirs` (a list of directories searched
+for imports but never generated, merged with `-PprotoIncludeDirs`). All of them are task inputs.
+
 Executable contents and every configured schema import are task inputs, so changing the compiler, the generator or an
 imported `.proto` invalidates the cached output.
 
@@ -167,6 +171,31 @@ imported `.proto` invalidates the cached output.
 - Scalars, strings, bytes, enums, nested messages, `repeated` fields (numeric fields are packed), `map<K, V>`, `oneof`
   and services with all four call shapes.
 - There is **no JSON** encoding. KtBuf only reads and writes the binary wire format.
+
+### Optional validation (buf.validate)
+
+Pass `--kt_opt=validate=true` (Gradle: `extra["protobufValidate"] = true`) to also generate `foo.validate.kt` with, for
+every message, `fun Foo.validate(): List<Violation>`, `fun Foo.validateOrThrow()` (throws `ProtoValidationException`)
+and `fun Foo.validateInto(out, path)`. Validation never runs implicitly during decode or encode. The default is off, in
+which case `buf.validate` options are ignored. Unknown generator parameters are errors.
+
+Generated code needs the `com.latenighthack.ktbuf:ktbuf-validate` module (`Violation`, `ProtoValidationException`,
+`ValidationClock` for `lt_now`/`gt_now`/`within`). Schemas import `buf/validate/validate.proto`, which is proto2: put it
+(and `google/protobuf/*.proto`) on an include path only (`protobufIncludeDirs`), never in the source directory.
+`google.protobuf.Duration`/`Timestamp` rules need those two files generated too (copy them into the source directory,
+as `:conformance` does).
+
+Violation `fieldPath` and `ruleId` match Go protovalidate (`items[2].owner_id`, `labels["k"]`, `string.min_len`).
+Supported: string (`const len min_len max_len len_bytes min_bytes max_bytes pattern prefix suffix contains
+not_contains in not_in`), bytes (`const len min_len max_len prefix suffix contains in not_in`), bool `const`, enum
+(`const defined_only in not_in`), all numeric types (`const lt lte gt gte in not_in`, floats also `finite`, including
+protovalidate's exclusive ranges), Duration (`const lt lte gt gte`), Timestamp (those plus `lt_now gt_now within`),
+repeated (`min_items max_items unique items`), map (`min_pairs max_pairs keys values`), `required`, `ignore`, and
+`required` on a oneof. Anything else (`cel`, `cel_expression`, message `oneof`, well-known string formats, `any`, ...)
+makes generation fail with `<file>: <message>.<field>: unsupported buf.validate rule <rule>`. `pattern` accepts only an
+RE2 subset that behaves identically on JVM, JS and Native (no `\b \s \p{..}`, `(?m)`, nested variable repetition);
+`$` means end of input as in RE2. Expected results are compared with Go protovalidate by `:conformance`
+(`tools/protovalidate-goldens`).
 
 ---
 

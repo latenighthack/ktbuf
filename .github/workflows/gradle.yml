@@ -29,23 +29,23 @@ jobs:
       fail-fast: false
       matrix:
         include:
-        - target: :library:jvmTest :conformance:jvmTest :patch:jvmTest :rpc:jvmTest
+        - target: :library:jvmTest :validate:jvmTest :conformance:jvmTest :patch:jvmTest :rpc:jvmTest
           os: ubuntu-latest
-        - target: :library:testDebugUnitTest :conformance:testDebugUnitTest :patch:testDebugUnitTest :rpc:testDebugUnitTest :android-consumer:assembleDebug
+        - target: :library:testDebugUnitTest :validate:testDebugUnitTest :conformance:testDebugUnitTest :patch:testDebugUnitTest :rpc:testDebugUnitTest :android-consumer:assembleDebug
           os: ubuntu-latest
-        - target: :library:testReleaseUnitTest :conformance:testReleaseUnitTest :patch:testReleaseUnitTest :rpc:testReleaseUnitTest :android-consumer:assembleRelease
+        - target: :library:testReleaseUnitTest :validate:testReleaseUnitTest :conformance:testReleaseUnitTest :patch:testReleaseUnitTest :rpc:testReleaseUnitTest :android-consumer:assembleRelease
           os: ubuntu-latest
-        - target: :library:jsNodeTest :conformance:jsNodeTest :patch:jsNodeTest :rpc:jsNodeTest
+        - target: :library:jsNodeTest :validate:jsNodeTest :conformance:jsNodeTest :patch:jsNodeTest :rpc:jsNodeTest
           os: ubuntu-latest
-        - target: :library:linuxX64Test :conformance:linuxX64Test :patch:linuxX64Test :rpc:linuxX64Test
+        - target: :library:linuxX64Test :validate:linuxX64Test :conformance:linuxX64Test :patch:linuxX64Test :rpc:linuxX64Test
           os: ubuntu-latest
-        - target: :library:macosArm64Test :conformance:macosArm64Test :patch:macosArm64Test :rpc:macosArm64Test
+        - target: :library:macosArm64Test :validate:macosArm64Test :conformance:macosArm64Test :patch:macosArm64Test :rpc:macosArm64Test
           os: macos-latest
-        - target: :library:macosX64Test :conformance:macosX64Test :patch:macosX64Test :rpc:macosX64Test
+        - target: :library:macosX64Test :validate:macosX64Test :conformance:macosX64Test :patch:macosX64Test :rpc:macosX64Test
           os: macos-15-intel
-        - target: :library:iosSimulatorArm64Test :conformance:iosSimulatorArm64Test :patch:iosSimulatorArm64Test :rpc:iosSimulatorArm64Test
+        - target: :library:iosSimulatorArm64Test :validate:iosSimulatorArm64Test :conformance:iosSimulatorArm64Test :patch:iosSimulatorArm64Test :rpc:iosSimulatorArm64Test
           os: macos-latest
-        - target: :library:iosX64Test :conformance:iosX64Test :patch:iosX64Test :rpc:iosX64Test
+        - target: :library:iosX64Test :validate:iosX64Test :conformance:iosX64Test :patch:iosX64Test :rpc:iosX64Test
           os: macos-15-intel
         - target: :rpc:jsBrowserTest
           os: ubuntu-latest
