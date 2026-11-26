@@ -59,14 +59,28 @@ public fun <Server: Any> Routing.serveAll(
     descriptor: ServerDescriptor,
     limits: ProtobufLimits,
     contextProcessor: (GrpcRequestContext) -> GrpcRequestContext = { it }
+) = serveAll(server, descriptor, limits, false, contextProcessor)
+
+/**
+ * As above. With [rejectStreamingHandshakes] false (the default of the overloads above) an [RpcResponseException]
+ * from [contextProcessor] on a streaming route closes the upgraded socket with `4000 + code`, which every client
+ * including browsers maps back to the status. When true the handshake is instead rejected with an HTTP status,
+ * `grpc-status` and `grpc-status-details-bin`; browsers cannot read a rejected handshake and see UNAVAILABLE.
+ */
+public fun <Server: Any> Routing.serveAll(
+    server: Server,
+    descriptor: ServerDescriptor,
+    limits: ProtobufLimits,
+    rejectStreamingHandshakes: Boolean,
+    contextProcessor: (GrpcRequestContext) -> GrpcRequestContext = { it }
 ) {
     for (method in descriptor.methods) {
         if (method.streamingIn && method.streamingOut) {
-            serveStreamingInOut<Server>(server, descriptor, method as ServerMethodDescriptor<Any, Any, Server>, limits, contextProcessor)
+            serveStreamingInOut<Server>(server, descriptor, method as ServerMethodDescriptor<Any, Any, Server>, limits, rejectStreamingHandshakes, contextProcessor)
         } else if (method.streamingIn) {
-            serveStreamingInOut<Server>(server, descriptor, method as ServerMethodDescriptor<Any, Any, Server>, limits, contextProcessor)
+            serveStreamingInOut<Server>(server, descriptor, method as ServerMethodDescriptor<Any, Any, Server>, limits, rejectStreamingHandshakes, contextProcessor)
         } else if (method.streamingOut) {
-            serveStreamingOut<Server>(server, descriptor, method as ServerMethodDescriptor<Any, Any, Server>, limits, contextProcessor)
+            serveStreamingOut<Server>(server, descriptor, method as ServerMethodDescriptor<Any, Any, Server>, limits, rejectStreamingHandshakes, contextProcessor)
         } else {
             serveUnary<Server>(server, descriptor, method as ServerMethodDescriptor<Any, Any, Server>, limits, contextProcessor)
         }
@@ -143,10 +157,20 @@ public fun <Server: Any> Routing.serveStreamingOut(
     methodDescriptor: ServerMethodDescriptor<Any, Any, Server>,
     limits: ProtobufLimits,
     contextProcessor: (GrpcRequestContext) -> GrpcRequestContext = { it }
+) = serveStreamingOut(server, descriptor, methodDescriptor, limits, false, contextProcessor)
+
+/** See [serveAll]'s `rejectStreamingHandshakes`. */
+public fun <Server: Any> Routing.serveStreamingOut(
+    server: Server,
+    descriptor: ServerDescriptor,
+    methodDescriptor: ServerMethodDescriptor<Any, Any, Server>,
+    limits: ProtobufLimits,
+    rejectStreamingHandshakes: Boolean,
+    contextProcessor: (GrpcRequestContext) -> GrpcRequestContext = { it }
 ) {
     // Select the protocol a client offers, since browsers fail the handshake otherwise, while
     // retaining peers that offer none.
-    rpcWebSocketRoutes("/api/${descriptor.packageName}.${descriptor.serviceName}/${methodDescriptor.methodName}", descriptor, methodDescriptor, contextProcessor) { protocol ->
+    rpcWebSocketRoutes("/api/${descriptor.packageName}.${descriptor.serviceName}/${methodDescriptor.methodName}", descriptor, methodDescriptor, rejectStreamingHandshakes, contextProcessor) { protocol ->
             maxFrameSize = limits.maxMessageBytes.toLong()
             try {
                 val context = call.preparedContext()
@@ -207,9 +231,19 @@ public fun <Server: Any> Routing.serveStreamingInOut(
     methodDescriptor: ServerMethodDescriptor<Any, Any, Server>,
     limits: ProtobufLimits,
     contextProcessor: (GrpcRequestContext) -> GrpcRequestContext = { it }
+) = serveStreamingInOut(server, descriptor, methodDescriptor, limits, false, contextProcessor)
+
+/** See [serveAll]'s `rejectStreamingHandshakes`. */
+public fun <Server: Any> Routing.serveStreamingInOut(
+    server: Server,
+    descriptor: ServerDescriptor,
+    methodDescriptor: ServerMethodDescriptor<Any, Any, Server>,
+    limits: ProtobufLimits,
+    rejectStreamingHandshakes: Boolean,
+    contextProcessor: (GrpcRequestContext) -> GrpcRequestContext = { it }
 ) {
     // Prefer the negotiated route while retaining legacy long-lived request streams.
-    rpcWebSocketRoutes("/api/${descriptor.packageName}.${descriptor.serviceName}/${methodDescriptor.methodName}", descriptor, methodDescriptor, contextProcessor) { protocol ->
+    rpcWebSocketRoutes("/api/${descriptor.packageName}.${descriptor.serviceName}/${methodDescriptor.methodName}", descriptor, methodDescriptor, rejectStreamingHandshakes, contextProcessor) { protocol ->
             maxFrameSize = limits.maxMessageBytes.toLong()
             try {
                 val context = call.preparedContext()
@@ -302,14 +336,15 @@ private val PreparedContextKey = AttributeKey<Result<GrpcRequestContext>>("ktbuf
 private fun ApplicationCall.preparedContext(): GrpcRequestContext = attributes[PreparedContextKey].getOrThrow()
 
 /**
- * A streaming route whose [contextProcessor] runs before the upgrade, so an [RpcResponseException] (for example an
- * authentication failure) is answered as an ordinary HTTP rejection with `grpc-status` and details instead of
- * an upgraded socket. Any other failure is deferred into the session, which reports it as INTERNAL as before.
+ * A streaming route whose [contextProcessor] runs exactly once, before the upgrade. Failures are deferred into the
+ * session, which closes with `4000 + code` (an [RpcResponseException]) or INTERNAL, as in 1.1.x. Only when
+ * [rejectHandshakes] is set is an [RpcResponseException] answered as an HTTP rejection with `grpc-status` and details.
  */
 private fun Route.rpcWebSocketRoutes(
     path: String,
     descriptor: ServerDescriptor,
     methodDescriptor: ServerMethodDescriptor<*, *, *>,
+    rejectHandshakes: Boolean,
     contextProcessor: (GrpcRequestContext) -> GrpcRequestContext,
     handler: suspend DefaultWebSocketServerSession.(protocol: String?) -> Unit
 ) {
@@ -320,6 +355,11 @@ private fun Route.rpcWebSocketRoutes(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (rpc: RpcResponseException) {
+                if (!rejectHandshakes) {
+                    // Deferred into the upgraded session, which closes with 4000 + code (and the status marker).
+                    call.attributes.put(PreparedContextKey, Result.failure(rpc))
+                    return@intercept
+                }
                 call.rpcStatusHeaders(rpc.code, rpc.status)
                 call.respondText(rpc.errorMessage, status = HttpStatusCode(rpc.code.toHttpCode(), rpc.code.name))
                 finish()

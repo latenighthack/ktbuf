@@ -1,3 +1,4 @@
+import com.latenighthack.ktbuf.ProtobufLimits
 import com.latenighthack.ktbuf.conformance.v1.AllTypes
 import com.latenighthack.ktbuf.conformance.v1.ConformanceServer
 import com.latenighthack.ktbuf.net.GrpcRequestContext
@@ -13,6 +14,7 @@ import kotlinx.coroutines.flow.flow
 import com.latenighthack.ktbuf.net.RPC_STREAM_PROTOCOL
 import com.latenighthack.ktbuf.server.defaultServer
 import com.latenighthack.ktbuf.server.serveAll
+import com.latenighthack.ktbuf.server.streamTicket
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
@@ -63,10 +65,14 @@ fun main(args: Array<String>): Unit = runBlocking {
             }
         }
         routing {
-            serveAll(DetailsConformanceServer(), ConformanceServer.Descriptor) { context ->
-                if (context.headers.rpcHeader(DETAILS_REJECT_HEADER) != null) throw detailsException(Codes.PERMISSION_DENIED)
+            val processor = { context: GrpcRequestContext ->
+                if (context.headers.rpcHeader(DETAILS_REJECT_HEADER) != null || context.streamTicket() == DETAILS_REJECT_TICKET) throw detailsException(Codes.UNAUTHENTICATED)
                 context
             }
+            // Default mode: the failure arrives as an upgraded socket closed with 4000 + code and a status marker.
+            serveAll(DetailsConformanceServer(), ConformanceServer.Descriptor, processor)
+            // Opt-in mode, as a separate service name on the same fixture: the handshake itself is rejected over HTTP.
+            serveAll(DetailsConformanceServer(), ConformanceServer.Descriptor.copy(serviceName = REJECTING_SERVICE), ProtobufLimits(), true, processor)
         }
     }
     println("http://127.0.0.1:${server.engine.resolvedConnectors().first().port}")
@@ -78,6 +84,12 @@ fun main(args: Array<String>): Unit = runBlocking {
 const val DETAILS_TRIGGER = "details"
 
 /** A handshake carrying this header is rejected by the fixture's context processor with details. */
+/** The same service under another name, served with `rejectStreamingHandshakes = true`. */
+const val REJECTING_SERVICE = "ConformanceRejecting"
+
+/** A stream ticket with this value rejects too: browsers cannot send custom handshake headers. */
+const val DETAILS_REJECT_TICKET = "reject"
+
 const val DETAILS_REJECT_HEADER = "x-reject"
 
 /** Same bytes as `StatusGoldens.StatusWithErrorInfo` but with the code of the failing call. */

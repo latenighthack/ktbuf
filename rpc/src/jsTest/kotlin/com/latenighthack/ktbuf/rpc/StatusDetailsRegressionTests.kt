@@ -57,18 +57,40 @@ class StatusDetailsRegressionTests {
         if (isNode) {
             assertEquals(Codes.PERMISSION_DENIED, peer.code)
             assertEquals("OWNER_MISMATCH", peer.status?.errorInfo()?.reason)
-            // Only Node can send the custom header that makes the Ktor fixture's context processor reject the upgrade.
+            // Only Node can send the custom header that makes the Ktor fixture's context processor reject the upgrade;
+            // the rejecting service is served with rejectStreamingHandshakes = true.
             val ktor = assertFailsWith<RpcResponseException> {
                 HttpRpcClient(strictServerUrl()).serverStreamingCall(
-                    RpcMethodSpecifier("conformance.v1", "Conformance", "ServerStream"), mapOf("x-reject" to "1"), { receive() }, {}
+                    RpcMethodSpecifier("conformance.v1", "ConformanceRejecting", "ServerStream"), mapOf("x-reject" to "1"), { receive() }, {}
                 )
             }
-            assertEquals(Codes.PERMISSION_DENIED, ktor.code)
+            assertEquals(Codes.UNAUTHENTICATED, ktor.code)
             assertEquals("OWNER_MISMATCH", ktor.status?.errorInfo()?.reason)
         } else {
             // Browsers expose nothing about a rejected upgrade.
             assertEquals(Codes.UNAVAILABLE, peer.code)
             assertNull(peer.status)
         }
+    } }
+
+    @Test fun defaultModeAuthFailureSurfacesAsUnauthenticatedWithDetailsViaTheMarker() = runTest(timeout = 8.seconds) { withContext(Dispatchers.Default) {
+        // Browsers cannot send custom headers, so the fixture also rejects on a "reject" stream ticket. The default
+        // route upgrades and closes with 4016 plus a marker, which browsers can read.
+        val failure = assertFailsWith<RpcResponseException> {
+            HttpRpcClient(strictServerUrl(), false, StreamTicketProvider { "reject" }).serverStreamingCall(
+                RpcMethodSpecifier("conformance.v1", "Conformance", "ServerStream"), { receive() }, {}
+            )
+        }
+        assertEquals(Codes.UNAUTHENTICATED, failure.code)
+        assertEquals("OWNER_MISMATCH", failure.status?.errorInfo()?.reason)
+    } }
+
+    @Test fun optInHandshakeRejectionIsInvisibleToBrowsersButNotNode() = runTest(timeout = 8.seconds) { withContext(Dispatchers.Default) {
+        val failure = assertFailsWith<RpcResponseException> {
+            HttpRpcClient(strictServerUrl(), false, StreamTicketProvider { "reject" }).serverStreamingCall(
+                RpcMethodSpecifier("conformance.v1", "ConformanceRejecting", "ServerStream"), { receive() }, {}
+            )
+        }
+        if (isNode) assertEquals(Codes.UNAUTHENTICATED, failure.code) else assertEquals(Codes.UNAVAILABLE, failure.code)
     } }
 }

@@ -863,9 +863,11 @@ routing {
 val user = context.extensions["user"] as User
 ```
 
-For streaming methods, the `contextProcessor` runs after the WebSocket upgrade, so a rejection reaches the client as a
-close code (for example `4016` for `UNAUTHENTICATED`), not as an HTTP `401`. Either way, the client sees the same
-`RpcResponseException.code`.
+For streaming methods, the `contextProcessor` runs once per call. By default a thrown `RpcResponseException` closes the
+upgraded socket with a close code (for example `4016` for `UNAUTHENTICATED`) rather than answering an HTTP `401`, so
+every client, browsers included, sees the same `RpcResponseException.code`. Pass `rejectStreamingHandshakes = true` to
+`serveAll` (or `serveStreamingOut`/`serveStreamingInOut`) to reject the handshake over HTTP instead; see
+the WebSocket protocol section below.
 
 ### Limits
 
@@ -1058,11 +1060,16 @@ attaches it to the failure derived from the close code if it decodes and its cod
 ignores it. Any other text frame, a second marker, or a binary frame after the marker is a protocol error
 (`INVALID_ARGUMENT`).
 
-When `contextProcessor` (for example authentication) throws `RpcResponseException` on a streaming route, the
-server rejects the upgrade request itself with the HTTP status for that code plus `grpc-status` and
-`grpc-status-details-bin`, instead of upgrading and closing. JVM, Android, Apple and Node clients decode those
-details. Browsers cannot: the `WebSocket` API exposes nothing about a rejected upgrade, so they report `UNAVAILABLE`
-without details.
+When `contextProcessor` (for example authentication) throws `RpcResponseException` on a streaming route, the default
+is to upgrade and close with `4000 + code` and the safe reason, preceded by the status marker for clients that offered
+`ktbuf.status-details.v1`. This is the 1.1.x behaviour, and browsers can read it, so for example an
+`UNAUTHENTICATED` auth failure reaches them with its code and details.
+
+Opt in with `rejectStreamingHandshakes = true` and the server instead rejects the upgrade request itself with the HTTP
+status for that code plus `grpc-status`, `grpc-status-details-bin` and a CORS expose header. JVM, Android, Apple and
+Node clients decode those details. Browsers cannot: the `WebSocket` API exposes nothing about a rejected upgrade, so
+they report `UNAVAILABLE` without details, and auth-refresh logic keyed on `UNAUTHENTICATED` would not fire. That is
+why handshake rejection is opt-in. Non-`RpcResponseException` failures close as `INTERNAL` in both modes.
 
 **Frames**
 

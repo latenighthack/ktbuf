@@ -1,3 +1,4 @@
+import com.latenighthack.ktbuf.ProtobufLimits
 import com.latenighthack.ktbuf.conformance.v1.AllTypes
 import com.latenighthack.ktbuf.conformance.v1.ConformanceServer
 import com.latenighthack.ktbuf.conformance.v1.ConformanceServiceRpc
@@ -35,8 +36,8 @@ class StatusDetailsRegressionTests {
         try { withTimeout(20_000) { block(server) } } finally { server.stop() }
     }
 
-    private fun Routing.conformance(server: ConformanceServer = DetailsConformanceServer(), processor: (GrpcRequestContext) -> GrpcRequestContext = { it }) =
-        serveAll(server, ConformanceServer.Descriptor, processor)
+    private fun Routing.conformance(server: ConformanceServer = DetailsConformanceServer(), reject: Boolean = false, processor: (GrpcRequestContext) -> GrpcRequestContext = { it }) =
+        serveAll(server, ConformanceServer.Descriptor, ProtobufLimits(), reject, processor)
 
     private fun url(server: TestServer, method: String) = "http://127.0.0.1:${server.port}/api/conformance.v1.Conformance/$method"
 
@@ -170,8 +171,30 @@ class StatusDetailsRegressionTests {
 
     // ---- handshake rejection ----
 
-    @Test fun contextProcessorRpcFailureRejectsTheUpgradeWithDetails() = withServer({
-        conformance { throw detailsException(Codes.PERMISSION_DENIED) }
+    @Test fun contextProcessorRpcFailureClosesWithTheStatusCodeAndMarkerByDefault() = withServer({
+        conformance { throw detailsException(Codes.UNAUTHENTICATED) }
+    }) { server ->
+        val frames = withContext(Dispatchers.IO) { rawStream(server, "$RPC_STREAM_PROTOCOL, $RPC_STATUS_DETAILS_PROTOCOL").let { it to it.drain() } }
+        assertEquals(RPC_STREAM_PROTOCOL, frames.first.selected)
+        val events = frames.second
+        assertEquals(2, events.size, "$events")
+        assertEquals("close:4016", events[1])
+        assertEquals("OWNER_MISMATCH", RpcStatusDetails.decodeMarker((events[0] as String).removePrefix("text:"), Codes.UNAUTHENTICATED)?.errorInfo()?.reason)
+
+        val failure = assertFailsWith<RpcResponseException> { ConformanceServiceRpc(HttpRpcClient(server.serverUrl)).serverStream(AllTypes()).toList() }
+        assertEquals(Codes.UNAUTHENTICATED, failure.code)
+        assertEquals("OWNER_MISMATCH", failure.errorInfo?.reason)
+    }
+
+    @Test fun contextProcessorRpcFailureSendsOnlyTheCloseToAClientOfferingOnlyTheStreamProtocol() = withServer({
+        conformance { throw detailsException(Codes.UNAUTHENTICATED) }
+    }) { server ->
+        val frames = withContext(Dispatchers.IO) { rawStream(server, RPC_STREAM_PROTOCOL).drain() }
+        assertEquals(listOf<Any>("close:4016"), frames)
+    }
+
+    @Test fun contextProcessorRpcFailureRejectsTheUpgradeWithDetailsWhenOptedIn() = withServer({
+        conformance(reject = true) { throw detailsException(Codes.PERMISSION_DENIED) }
     }) { server ->
         val failure = assertFailsWith<RpcResponseException> { ConformanceServiceRpc(HttpRpcClient(server.serverUrl)).serverStream(AllTypes()).toList() }
         assertEquals(Codes.PERMISSION_DENIED, failure.code)

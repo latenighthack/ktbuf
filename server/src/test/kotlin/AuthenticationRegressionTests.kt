@@ -1,3 +1,4 @@
+import com.latenighthack.ktbuf.ProtobufLimits
 import com.latenighthack.ktbuf.net.*
 import com.latenighthack.ktbuf.proto.Codes
 import com.latenighthack.ktbuf.rpc.HttpRpcClient
@@ -37,15 +38,48 @@ class AuthenticationRegressionTests {
             assertTrue(error is RpcResponseException)
             assertEquals(1,checks.get())
             for (index in 1..3) {
-                // The processor runs before the upgrade, so the handshake itself is rejected.
-                val handshake=runCatching { java.net.http.HttpClient.newHttpClient().newWebSocketBuilder().buildAsync(
+                val socket=java.net.http.HttpClient.newHttpClient().newWebSocketBuilder().buildAsync(
                     URI("ws://127.0.0.1:${server.port}/api/auth.Test/Route$index"), object:WebSocket.Listener {}
-                ).get() }
-                assertTrue(handshake.isFailure,"an unauthenticated handshake must not upgrade")
-                withTimeout(3000) { while(checks.get()!=index+1) delay(1) }
+                ).get()
+                try { withTimeout(3000) { while(checks.get()!=index+1) delay(1) } }
+                finally { socket.abort() }
             }
             assertEquals(4,checks.get())
             assertEquals(0,parses.get(),"unauthenticated input must never reach protobuf decoding")
+        } finally { server.stop() }
+    }
+
+    @Test fun streamingAuthFailureClosesWithTheStatusCodeByDefault() = runBlocking<Unit> {
+        val closes=java.util.concurrent.LinkedBlockingQueue<Int>()
+        val descriptor=ServerDescriptor("auth","Close",listOf(ServerMethodDescriptor<Unit,Unit,Any>(
+            "Stream", { Unit }, { _, _ -> Unit }, false,true,ServerMethod.ServerStreaming { _, _ -> emptyFlow() },0)))
+        val server=TestServer()
+        server.start { routing { serveAll(Any(),descriptor) { throw RpcResponseException("","AUTH",Codes.UNAUTHENTICATED,"denied") } } }
+        try {
+            java.net.http.HttpClient.newHttpClient().newWebSocketBuilder().buildAsync(
+                URI("ws://127.0.0.1:${server.port}/api/auth.Close/Stream"), object:WebSocket.Listener {
+                    override fun onClose(webSocket:WebSocket,statusCode:Int,reason:String):java.util.concurrent.CompletionStage<*>? { closes.add(statusCode); return null }
+                }
+            ).get()
+            assertEquals(4000+Codes.UNAUTHENTICATED.value,closes.poll(3,java.util.concurrent.TimeUnit.SECONDS))
+        } finally { server.stop() }
+    }
+
+    @Test fun rejectStreamingHandshakesOptInRefusesTheUpgradeAndAuthenticatesOnce() = runBlocking<Unit> {
+        val checks=AtomicInteger()
+        val descriptor=ServerDescriptor("auth","Reject",listOf(ServerMethodDescriptor<Unit,Unit,Any>(
+            "Stream", { Unit }, { _, _ -> Unit }, false,true,ServerMethod.ServerStreaming { _, _ -> emptyFlow() },0)))
+        val server=TestServer()
+        server.start { routing { serveAll(Any(),descriptor,ProtobufLimits(),rejectStreamingHandshakes=true) {
+            checks.incrementAndGet()
+            throw RpcResponseException("","AUTH",Codes.UNAUTHENTICATED,"denied")
+        } } }
+        try {
+            val handshake=runCatching { java.net.http.HttpClient.newHttpClient().newWebSocketBuilder().buildAsync(
+                URI("ws://127.0.0.1:${server.port}/api/auth.Reject/Stream"), object:WebSocket.Listener {}
+            ).get() }
+            assertTrue(handshake.isFailure,"an unauthenticated handshake must not upgrade")
+            assertEquals(1,checks.get())
         } finally { server.stop() }
     }
 
