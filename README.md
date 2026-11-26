@@ -486,6 +486,33 @@ Interceptors can also rewrite the `RpcMethodSpecifier` (for example to add query
 browser JavaScript pass credentials as query parameters or cookies instead. `Sec-WebSocket-Protocol` is reserved and
 cannot be set.
 
+#### Connection tickets
+
+For browsers (and any client that cannot set handshake headers), `HttpRpcClient` can send a short-lived, single-use
+ticket as a query parameter on the WebSocket handshake URL only. This keeps transport credentials out of generated
+request parameters and `additionalParameters`.
+
+```kotlin
+val client = HttpRpcClient("https://api.example.com", false, StreamTicketProvider { method ->
+    myBackend.mintTicket(method.serviceName, method.methodName) // fetched over an authenticated unary call
+})
+
+// Server: read it in the context processor or handler, then invalidate it on first use.
+val ticket = context.streamTicket() // GrpcRequestContext.streamTicket(parameter = "ktbuf-ticket")
+```
+
+The provider is called exactly once per streaming call, just before the handshake URL is built, never for unary calls,
+and the result is never cached: a retry or reconnect asks again. Return `null` to send no ticket. If the provider
+throws, the call fails with that exception. If `additionalParameters` already contains the parameter name (default
+`ktbuf-ticket`, configurable with `streamTicketParameter`), the call fails with `INVALID_ARGUMENT`. The ticket is never
+included in `RpcResponseException.path`, exception messages or library logs.
+
+Tickets travel in the URL, so:
+
+- Only use single-use tickets. The server must invalidate a ticket on first use and give it a short TTL.
+- Never put a reusable credential in a URL: not a bearer token, API key, or the value of a session cookie.
+- The ticket appears in server and proxy access logs. Avoid logging query strings for streaming routes.
+
 Response headers of unary calls are available on the raw `RpcResponse.headers` when you call `RpcClient.unaryCall`
 yourself. `Map<String, String>.rpcHeader(name)` looks one up case-insensitively and joins repeated values with commas.
 

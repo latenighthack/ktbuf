@@ -18,6 +18,13 @@ actual class HttpRpcClient actual constructor(private val serverPath: String, pr
         require(callTimeoutMillis > 0) { "Call timeout must be positive" }
         this.callTimeoutMillis = callTimeoutMillis
     }
+    private var streamTicketProvider: StreamTicketProvider? = null
+    private var streamTicketParameter: String = DEFAULT_STREAM_TICKET_PARAMETER
+    actual constructor(serverPath: String, useApiGateway: Boolean, streamTicketProvider: StreamTicketProvider?, streamTicketParameter: String) : this(serverPath, useApiGateway) {
+        require(streamTicketParameter.isNotBlank()) { "Stream ticket parameter must not be blank" }
+        this.streamTicketProvider = streamTicketProvider
+        this.streamTicketParameter = streamTicketParameter
+    }
     private val lifecycle = com.latenighthack.ktbuf.net.RpcClientLifecycle()
     actual fun close() = lifecycle.close()
     actual suspend fun closeAndJoin() = lifecycle.closeAndJoin()
@@ -114,7 +121,10 @@ actual class HttpRpcClient actual constructor(private val serverPath: String, pr
             var socket: WebSocket? = null
             var statusMarker: String? = null
             val wsUrl = rpcWebSocketBaseUrl(serverPath)
-            val url = if (useApiGateway) method.toApiGatewayPath(wsUrl) else method.toPath(wsUrl)
+            val safeUrl = if (useApiGateway) method.toApiGatewayPath(wsUrl) else method.toPath(wsUrl)
+            // Only the handshake request carries the ticket; every error uses the ticket-free URL.
+            val target = resolveStreamTarget(method, safeUrl, streamTicketProvider, streamTicketParameter)
+            val url = target.safeUrl
             fun error(code: Codes, message: String, cause: Throwable? = null) = RpcResponseException(url, "WS", code, message, cause)
             fun fail(webSocket: WebSocket, cause: Throwable) {
                 transportFailure.compareAndSet(null, cause)
@@ -154,7 +164,7 @@ actual class HttpRpcClient actual constructor(private val serverPath: String, pr
                 override suspend fun closeInbound() { inbound.close() }
             }
             try {
-                socket = client.newWebSocket(Request.Builder().url(url).apply { headers.forEach { (name, value) ->
+                socket = client.newWebSocket(Request.Builder().url(target.url).apply { headers.forEach { (name, value) ->
                     require(!name.equals("Sec-WebSocket-Protocol", true)) { "RPC protocol header is reserved" }
                     header(name, value)
                     }

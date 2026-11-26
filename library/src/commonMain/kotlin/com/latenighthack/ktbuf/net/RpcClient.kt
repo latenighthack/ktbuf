@@ -220,6 +220,24 @@ class RpcResponseException(
     fun retriable(): Boolean = code.retriable()
 }
 
+/** Default query parameter that carries a [StreamTicketProvider] ticket on WebSocket handshakes. */
+const val DEFAULT_STREAM_TICKET_PARAMETER = "ktbuf-ticket"
+
+/**
+ * Supplies a single-use connection ticket for one WebSocket handshake. It is called exactly once per
+ * streaming call, just before the handshake URL is built, never for unary calls, and its result is never
+ * cached or reused (a retry or reconnect asks again). Return null to send no ticket. The ticket travels in
+ * the handshake URL, so it must be single-use with a short lifetime; never return a reusable credential.
+ * An exception thrown by the provider fails the call unchanged (cancellation stays cancellation).
+ */
+fun interface StreamTicketProvider {
+    suspend fun ticket(method: RpcMethodSpecifier): String?
+}
+
+/** Appends `parameter=ticket` (URL-encoded) to [url], using `?` or `&` as appropriate. */
+fun appendStreamTicket(url: String, parameter: String, ticket: String): String =
+    "$url${if ('?' in url) '&' else '?'}${parameter.urlComponent()}=${ticket.urlComponent()}"
+
 data class RpcMethodSpecifier(
     val packageName: String,
     val serviceName: String,

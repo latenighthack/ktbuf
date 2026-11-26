@@ -16,6 +16,13 @@ actual class HttpRpcClient actual constructor(private val serverPath: String, pr
         require(callTimeoutMillis > 0) { "Call timeout must be positive" }
         this.callTimeoutMillis = callTimeoutMillis
     }
+    private var streamTicketProvider: StreamTicketProvider? = null
+    private var streamTicketParameter: String = DEFAULT_STREAM_TICKET_PARAMETER
+    actual constructor(serverPath: String, useApiGateway: Boolean, streamTicketProvider: StreamTicketProvider?, streamTicketParameter: String) : this(serverPath, useApiGateway) {
+        require(streamTicketParameter.isNotBlank()) { "Stream ticket parameter must not be blank" }
+        this.streamTicketProvider = streamTicketProvider
+        this.streamTicketParameter = streamTicketParameter
+    }
     private val lifecycle = com.latenighthack.ktbuf.net.RpcClientLifecycle()
     actual fun close() = lifecycle.close()
     actual suspend fun closeAndJoin() = lifecycle.closeAndJoin()
@@ -36,7 +43,7 @@ actual class HttpRpcClient actual constructor(private val serverPath: String, pr
             ?: throw RpcResponseException(method.toPath(""), "POST", Codes.DEADLINE_EXCEEDED, "Call exceeded ${timeout} ms")
     }
 
-    private class WebSocketServerStream(private val socket: WebSocket) : RpcServerStream {
+    private class WebSocketServerStream(private val socket: WebSocket, private val errorUrl: String) : RpcServerStream {
         private val inbound = Channel<ByteArray>(64)
         private val ready = CompletableDeferred<Unit>()
         private val byteLimit = com.latenighthack.ktbuf.ProtobufLimits().maxMessageBytes
@@ -44,7 +51,7 @@ actual class HttpRpcClient actual constructor(private val serverPath: String, pr
         private var outboundClosed = false
         private var failure: Throwable? = null
         private var statusMarker: String? = null
-        private fun error(code: Codes, message: String) = RpcResponseException(socket.url, "WS", code, message)
+        private fun error(code: Codes, message: String) = RpcResponseException(errorUrl, "WS", code, message)
         private fun fail(cause: Throwable) {
             if (failure == null) failure = cause
             ready.completeExceptionally(cause)
@@ -57,7 +64,7 @@ actual class HttpRpcClient actual constructor(private val serverPath: String, pr
             socket.onclose = { event ->
                 val closed = event.asDynamic()
                 val status = Status.fromWSCode(closed.code as? Int ?: 1006, closed.reason as? String)
-                val cause = if (status.code == Codes.OK) null else RpcResponseException(socket.url, "WS", status.code, status.message, null, RpcStatusDetails.decodeMarker(statusMarker, status.code))
+                val cause = if (status.code == Codes.OK) null else RpcResponseException(errorUrl, "WS", status.code, status.message, null, RpcStatusDetails.decodeMarker(statusMarker, status.code))
                 if (cause != null && failure == null) failure = cause
                 if (!ready.isCompleted) ready.completeExceptionally(cause ?: error(Codes.UNAVAILABLE, "Socket closed before opening"))
                 inbound.close(cause)
@@ -70,7 +77,7 @@ actual class HttpRpcClient actual constructor(private val serverPath: String, pr
                     val headers = HashMap<String, String>()
                     for (name in js("Object.keys(response.headers)").unsafeCast<Array<String>>()) headers[name] = response.headers[name].toString()
                     val status = if (code >= 400) Status.fromHTTPCode(code, response.statusMessage as? String, headers.rpcHeader(RPC_STATUS_HEADER)) else null
-                    fail(RpcResponseException(socket.url, "WS", status?.code ?: Codes.UNAVAILABLE, status?.message ?: "Unexpected server response: $code", null,
+                    fail(RpcResponseException(errorUrl, "WS", status?.code ?: Codes.UNAVAILABLE, status?.message ?: "Unexpected server response: $code", null,
                         status?.let { RpcStatusDetails.decodeHeader(headers.rpcHeader(RPC_STATUS_DETAILS_HEADER), it.code) }))
                     response.resume()
                     request.destroy()
@@ -141,7 +148,12 @@ actual class HttpRpcClient actual constructor(private val serverPath: String, pr
         coroutineScope {
             require(headers.keys.none { it.equals("Sec-WebSocket-Protocol", true) }) { "RPC protocol header is reserved" }
             val base = rpcWebSocketBaseUrl(serverPath)
-            val url = if (useApiGateway) method.toApiGatewayPath(base) else method.toPath(base)
+            val safeUrl = if (useApiGateway) method.toApiGatewayPath(base) else method.toPath(base)
+            // Reject before asking for a ticket so a call that cannot be sent never consumes one.
+            if (!isNode && headers.isNotEmpty()) throw RpcResponseException(safeUrl, "WS", Codes.UNIMPLEMENTED, "Browser WebSocket does not support custom handshake headers")
+            // Only the handshake carries the ticket; every error uses the ticket-free URL.
+            val target = resolveStreamTarget(method, safeUrl, streamTicketProvider, streamTicketParameter)
+            val url = target.url
             val protocols = arrayOf(RPC_STREAM_PROTOCOL, RPC_STATUS_DETAILS_PROTOCOL)
             val socket = if (isNode) {
                 val socketConstructor = js("require('ws')")
@@ -151,10 +163,9 @@ actual class HttpRpcClient actual constructor(private val serverPath: String, pr
                 configuration.headers = headerObject
                 js("new socketConstructor(url, protocols, configuration)").unsafeCast<WebSocket>()
             } else {
-                if (headers.isNotEmpty()) throw RpcResponseException(url, "WS", Codes.UNIMPLEMENTED, "Browser WebSocket does not support custom handshake headers")
                 WebSocket(url, protocols)
             }
-            val stream = WebSocketServerStream(socket)
+            val stream = WebSocketServerStream(socket, safeUrl)
             try {
                 stream.awaitOpen()
                 readyCallback()

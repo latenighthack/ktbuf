@@ -12,6 +12,7 @@ from urllib.parse import urlsplit, parse_qs
 cancelled = set()
 started = set()
 handshakes = {}
+handshake_queries = {}
 lock = threading.Lock()
 PROTOCOL = "ktbuf.stream.v1"
 END = "ktbuf.requests.end"
@@ -70,6 +71,9 @@ class Peer(BaseHTTPRequestHandler):
             elif parsed.path.endswith("/handshake"):
                 with lock: result = handshakes.get(identifier, "")
                 self.reply(200, result.encode())
+            elif parsed.path.endswith("/handshakequery"):
+                with lock: result = handshake_queries.get(identifier, "")
+                self.reply(200, result.encode())
             elif parsed.path.endswith("/Hang"):
                 with lock: started.add(identifier)
                 deadline = time.monotonic() + 3
@@ -109,6 +113,7 @@ class Peer(BaseHTTPRequestHandler):
         parsed = urlsplit(self.path)
         identifier = parse_qs(parsed.query).get("id", [""])[0]
         if parsed.path.endswith("/FailHandshake"):
+            with lock: handshake_queries[identifier] = parsed.query
             self.reply(403, b"denied", [("grpc-status", "7"), ("grpc-status-details-bin", status_details(7))]); return
         accept = base64.b64encode(hashlib.sha1((self.headers["Sec-WebSocket-Key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()).decode()
         self.send_response(101)
@@ -120,6 +125,7 @@ class Peer(BaseHTTPRequestHandler):
         self.end_headers()
         with lock:
             handshakes[identifier] = self.headers.get("Authorization", "")
+            handshake_queries[identifier] = parsed.query
             started.add(identifier)
         self.connection.settimeout(10)
         self.close_connection = True

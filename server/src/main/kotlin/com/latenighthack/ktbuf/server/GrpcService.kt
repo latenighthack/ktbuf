@@ -41,6 +41,13 @@ fun ApplicationCall.toGrpcRequestContext(
     methodDescriptor
 )
 
+/**
+ * The single-use connection ticket a client sent on this WebSocket handshake via `StreamTicketProvider`, or
+ * null. The ticket is in the URL: invalidate it on first use, give it a short lifetime, and keep query
+ * strings of streaming routes out of access logs.
+ */
+fun GrpcRequestContext.streamTicket(parameter: String = DEFAULT_STREAM_TICKET_PARAMETER): String? = query[parameter]
+
 public fun <Server: Any> Routing.serveAll(
     server: Server,
     descriptor: ServerDescriptor,

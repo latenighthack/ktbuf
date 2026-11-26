@@ -70,6 +70,13 @@ actual class HttpRpcClient actual constructor(private val serverPath: String, pr
         require(callTimeoutMillis > 0) { "Call timeout must be positive" }
         this.callTimeoutMillis = callTimeoutMillis
     }
+    private var streamTicketProvider: StreamTicketProvider? = null
+    private var streamTicketParameter: String = DEFAULT_STREAM_TICKET_PARAMETER
+    actual constructor(serverPath: String, useApiGateway: Boolean, streamTicketProvider: StreamTicketProvider?, streamTicketParameter: String) : this(serverPath, useApiGateway) {
+        require(streamTicketParameter.isNotBlank()) { "Stream ticket parameter must not be blank" }
+        this.streamTicketProvider = streamTicketProvider
+        this.streamTicketParameter = streamTicketParameter
+    }
     private val lifecycle = com.latenighthack.ktbuf.net.RpcClientLifecycle()
     actual fun close() = lifecycle.close()
     actual suspend fun closeAndJoin() = lifecycle.closeAndJoin()
@@ -87,8 +94,11 @@ actual class HttpRpcClient actual constructor(private val serverPath: String, pr
         coroutineScope {
             require(headers.keys.none { it.equals("Sec-WebSocket-Protocol", true) }) { "RPC protocol header is reserved" }
             val base = rpcWebSocketBaseUrl(serverPath)
-            val url = if (useApiGateway) method.toApiGatewayPath(base) else method.toPath(base)
-            val request = NSMutableURLRequest.requestWithURL(requireNotNull(NSURL.URLWithString(url))).apply {
+            val safeUrl = if (useApiGateway) method.toApiGatewayPath(base) else method.toPath(base)
+            // Only the handshake request carries the ticket; every error uses the ticket-free URL.
+            val target = resolveStreamTarget(method, safeUrl, streamTicketProvider, streamTicketParameter)
+            val url = target.safeUrl
+            val request = NSMutableURLRequest.requestWithURL(requireNotNull(NSURL.URLWithString(target.url))).apply {
                 headers.forEach { (name,value) -> setValue(value, forHTTPHeaderField = name) }
                 setValue("$RPC_STREAM_PROTOCOL, $RPC_STATUS_DETAILS_PROTOCOL", forHTTPHeaderField = "Sec-WebSocket-Protocol")
             }

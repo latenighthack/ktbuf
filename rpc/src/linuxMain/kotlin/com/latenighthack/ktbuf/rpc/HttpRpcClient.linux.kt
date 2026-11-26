@@ -7,11 +7,15 @@ import com.latenighthack.ktbuf.net.RpcClient
 import com.latenighthack.ktbuf.net.RpcMethodSpecifier
 import com.latenighthack.ktbuf.net.RpcResponse
 import com.latenighthack.ktbuf.net.RpcServerStream
+import com.latenighthack.ktbuf.net.StreamTicketProvider
 
 @Suppress("EXPECT_ACTUAL_CLASSIFIERS_ARE_IN_BETA_WARNING")
 public actual class HttpRpcClient actual constructor(serverPath: String, useApiGateway: Boolean) : RpcClient {
     /** Linux has no built-in transport; the timeout is accepted for a uniform API. */
     actual constructor(serverPath: String, useApiGateway: Boolean, @Suppress("UNUSED_PARAMETER") callTimeoutMillis: Long) :
+        this(serverPath, useApiGateway)
+    /** Linux has no built-in transport; the ticket provider is accepted for a uniform API and never called. */
+    actual constructor(serverPath: String, useApiGateway: Boolean, @Suppress("UNUSED_PARAMETER") streamTicketProvider: StreamTicketProvider?, @Suppress("UNUSED_PARAMETER") streamTicketParameter: String) :
         this(serverPath, useApiGateway)
     private val lifecycle = com.latenighthack.ktbuf.net.RpcClientLifecycle()
     actual fun close() = lifecycle.close()
