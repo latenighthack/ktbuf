@@ -1,0 +1,443 @@
+syntax = "proto3";
+
+package conformance.v1;
+
+import "buf/validate/validate.proto";
+import "google/protobuf/duration.proto";
+import "google/protobuf/timestamp.proto";
+
+option java_package = "com.latenighthack.ktbuf.conformance.v1";
+
+// Fixtures for the buf.validate conformance tests. Expected violations are produced by the
+// Go protovalidate implementation (tools/protovalidate-goldens) and compared with the
+// Kotlin `validate()` generated from these same rules.
+//
+// proto3 only, no `optional` fields: implicit presence, so zero values are validated.
+
+enum Color {
+    COLOR_UNSPECIFIED = 0;
+    COLOR_RED = 1;
+    COLOR_GREEN = 2;
+    COLOR_BLUE = 3;
+}
+
+message Leaf {
+    string name = 1 [(buf.validate.field).string.min_len = 1];
+    int32 qty = 2 [(buf.validate.field).int32.gte = 0];
+}
+
+message Tree {
+    string label = 1 [(buf.validate.field).string.min_len = 1];
+    Tree left = 2;
+    repeated Tree kids = 3;
+    map<string, Leaf> leaves = 4;
+    Leaf leaf = 5;
+}
+
+message NumInt32 {
+    int32 c = 1 [(buf.validate.field).int32 = {const: 5}];
+    int32 lt_f = 2 [(buf.validate.field).int32 = {lt: 10}];
+    int32 lte_f = 3 [(buf.validate.field).int32 = {lte: 10}];
+    int32 gt_f = 4 [(buf.validate.field).int32 = {gt: 10}];
+    int32 gte_f = 5 [(buf.validate.field).int32 = {gte: 10}];
+    int32 gt_lt = 6 [(buf.validate.field).int32 = {gt: 5, lt: 10}];
+    int32 gte_lte = 7 [(buf.validate.field).int32 = {gte: 5, lte: 10}];
+    int32 gt_lte = 8 [(buf.validate.field).int32 = {gt: 5, lte: 10}];
+    int32 gte_lt = 9 [(buf.validate.field).int32 = {gte: 5, lt: 10}];
+    int32 ex_gt_lt = 10 [(buf.validate.field).int32 = {gt: 10, lt: 5}];
+    int32 ex_gte_lte = 11 [(buf.validate.field).int32 = {gte: 10, lte: 5}];
+    int32 ex_gt_lte = 12 [(buf.validate.field).int32 = {gt: 10, lte: 5}];
+    int32 ex_gte_lt = 13 [(buf.validate.field).int32 = {gte: 10, lt: 5}];
+    int32 eq_gte_lte = 14 [(buf.validate.field).int32 = {gte: 5, lte: 5}];
+    int32 in_f = 15 [(buf.validate.field).int32 = {in: [1, 2, 3]}];
+    int32 not_in_f = 16 [(buf.validate.field).int32 = {not_in: [7, 8]}];
+}
+
+message NumInt64 {
+    int64 c = 1 [(buf.validate.field).int64 = {const: 5}];
+    int64 lt_f = 2 [(buf.validate.field).int64 = {lt: 10}];
+    int64 lte_f = 3 [(buf.validate.field).int64 = {lte: 10}];
+    int64 gt_f = 4 [(buf.validate.field).int64 = {gt: 10}];
+    int64 gte_f = 5 [(buf.validate.field).int64 = {gte: 10}];
+    int64 gt_lt = 6 [(buf.validate.field).int64 = {gt: 5, lt: 10}];
+    int64 gte_lte = 7 [(buf.validate.field).int64 = {gte: 5, lte: 10}];
+    int64 gt_lte = 8 [(buf.validate.field).int64 = {gt: 5, lte: 10}];
+    int64 gte_lt = 9 [(buf.validate.field).int64 = {gte: 5, lt: 10}];
+    int64 ex_gt_lt = 10 [(buf.validate.field).int64 = {gt: 10, lt: 5}];
+    int64 ex_gte_lte = 11 [(buf.validate.field).int64 = {gte: 10, lte: 5}];
+    int64 ex_gt_lte = 12 [(buf.validate.field).int64 = {gt: 10, lte: 5}];
+    int64 ex_gte_lt = 13 [(buf.validate.field).int64 = {gte: 10, lt: 5}];
+    int64 eq_gte_lte = 14 [(buf.validate.field).int64 = {gte: 5, lte: 5}];
+    int64 in_f = 15 [(buf.validate.field).int64 = {in: [1, 2, 3]}];
+    int64 not_in_f = 16 [(buf.validate.field).int64 = {not_in: [7, 8]}];
+}
+
+message NumUInt32 {
+    uint32 c = 1 [(buf.validate.field).uint32 = {const: 5}];
+    uint32 lt_f = 2 [(buf.validate.field).uint32 = {lt: 10}];
+    uint32 lte_f = 3 [(buf.validate.field).uint32 = {lte: 10}];
+    uint32 gt_f = 4 [(buf.validate.field).uint32 = {gt: 10}];
+    uint32 gte_f = 5 [(buf.validate.field).uint32 = {gte: 10}];
+    uint32 gt_lt = 6 [(buf.validate.field).uint32 = {gt: 5, lt: 10}];
+    uint32 gte_lte = 7 [(buf.validate.field).uint32 = {gte: 5, lte: 10}];
+    uint32 gt_lte = 8 [(buf.validate.field).uint32 = {gt: 5, lte: 10}];
+    uint32 gte_lt = 9 [(buf.validate.field).uint32 = {gte: 5, lt: 10}];
+    uint32 ex_gt_lt = 10 [(buf.validate.field).uint32 = {gt: 10, lt: 5}];
+    uint32 ex_gte_lte = 11 [(buf.validate.field).uint32 = {gte: 10, lte: 5}];
+    uint32 ex_gt_lte = 12 [(buf.validate.field).uint32 = {gt: 10, lte: 5}];
+    uint32 ex_gte_lt = 13 [(buf.validate.field).uint32 = {gte: 10, lt: 5}];
+    uint32 eq_gte_lte = 14 [(buf.validate.field).uint32 = {gte: 5, lte: 5}];
+    uint32 in_f = 15 [(buf.validate.field).uint32 = {in: [1, 2, 3]}];
+    uint32 not_in_f = 16 [(buf.validate.field).uint32 = {not_in: [7, 8]}];
+}
+
+message NumUInt64 {
+    uint64 c = 1 [(buf.validate.field).uint64 = {const: 5}];
+    uint64 lt_f = 2 [(buf.validate.field).uint64 = {lt: 10}];
+    uint64 lte_f = 3 [(buf.validate.field).uint64 = {lte: 10}];
+    uint64 gt_f = 4 [(buf.validate.field).uint64 = {gt: 10}];
+    uint64 gte_f = 5 [(buf.validate.field).uint64 = {gte: 10}];
+    uint64 gt_lt = 6 [(buf.validate.field).uint64 = {gt: 5, lt: 10}];
+    uint64 gte_lte = 7 [(buf.validate.field).uint64 = {gte: 5, lte: 10}];
+    uint64 gt_lte = 8 [(buf.validate.field).uint64 = {gt: 5, lte: 10}];
+    uint64 gte_lt = 9 [(buf.validate.field).uint64 = {gte: 5, lt: 10}];
+    uint64 ex_gt_lt = 10 [(buf.validate.field).uint64 = {gt: 10, lt: 5}];
+    uint64 ex_gte_lte = 11 [(buf.validate.field).uint64 = {gte: 10, lte: 5}];
+    uint64 ex_gt_lte = 12 [(buf.validate.field).uint64 = {gt: 10, lte: 5}];
+    uint64 ex_gte_lt = 13 [(buf.validate.field).uint64 = {gte: 10, lt: 5}];
+    uint64 eq_gte_lte = 14 [(buf.validate.field).uint64 = {gte: 5, lte: 5}];
+    uint64 in_f = 15 [(buf.validate.field).uint64 = {in: [1, 2, 3]}];
+    uint64 not_in_f = 16 [(buf.validate.field).uint64 = {not_in: [7, 8]}];
+}
+
+message NumSInt32 {
+    sint32 c = 1 [(buf.validate.field).sint32 = {const: 5}];
+    sint32 lt_f = 2 [(buf.validate.field).sint32 = {lt: 10}];
+    sint32 lte_f = 3 [(buf.validate.field).sint32 = {lte: 10}];
+    sint32 gt_f = 4 [(buf.validate.field).sint32 = {gt: 10}];
+    sint32 gte_f = 5 [(buf.validate.field).sint32 = {gte: 10}];
+    sint32 gt_lt = 6 [(buf.validate.field).sint32 = {gt: 5, lt: 10}];
+    sint32 gte_lte = 7 [(buf.validate.field).sint32 = {gte: 5, lte: 10}];
+    sint32 gt_lte = 8 [(buf.validate.field).sint32 = {gt: 5, lte: 10}];
+    sint32 gte_lt = 9 [(buf.validate.field).sint32 = {gte: 5, lt: 10}];
+    sint32 ex_gt_lt = 10 [(buf.validate.field).sint32 = {gt: 10, lt: 5}];
+    sint32 ex_gte_lte = 11 [(buf.validate.field).sint32 = {gte: 10, lte: 5}];
+    sint32 ex_gt_lte = 12 [(buf.validate.field).sint32 = {gt: 10, lte: 5}];
+    sint32 ex_gte_lt = 13 [(buf.validate.field).sint32 = {gte: 10, lt: 5}];
+    sint32 eq_gte_lte = 14 [(buf.validate.field).sint32 = {gte: 5, lte: 5}];
+    sint32 in_f = 15 [(buf.validate.field).sint32 = {in: [1, 2, 3]}];
+    sint32 not_in_f = 16 [(buf.validate.field).sint32 = {not_in: [7, 8]}];
+}
+
+message NumSInt64 {
+    sint64 c = 1 [(buf.validate.field).sint64 = {const: 5}];
+    sint64 lt_f = 2 [(buf.validate.field).sint64 = {lt: 10}];
+    sint64 lte_f = 3 [(buf.validate.field).sint64 = {lte: 10}];
+    sint64 gt_f = 4 [(buf.validate.field).sint64 = {gt: 10}];
+    sint64 gte_f = 5 [(buf.validate.field).sint64 = {gte: 10}];
+    sint64 gt_lt = 6 [(buf.validate.field).sint64 = {gt: 5, lt: 10}];
+    sint64 gte_lte = 7 [(buf.validate.field).sint64 = {gte: 5, lte: 10}];
+    sint64 gt_lte = 8 [(buf.validate.field).sint64 = {gt: 5, lte: 10}];
+    sint64 gte_lt = 9 [(buf.validate.field).sint64 = {gte: 5, lt: 10}];
+    sint64 ex_gt_lt = 10 [(buf.validate.field).sint64 = {gt: 10, lt: 5}];
+    sint64 ex_gte_lte = 11 [(buf.validate.field).sint64 = {gte: 10, lte: 5}];
+    sint64 ex_gt_lte = 12 [(buf.validate.field).sint64 = {gt: 10, lte: 5}];
+    sint64 ex_gte_lt = 13 [(buf.validate.field).sint64 = {gte: 10, lt: 5}];
+    sint64 eq_gte_lte = 14 [(buf.validate.field).sint64 = {gte: 5, lte: 5}];
+    sint64 in_f = 15 [(buf.validate.field).sint64 = {in: [1, 2, 3]}];
+    sint64 not_in_f = 16 [(buf.validate.field).sint64 = {not_in: [7, 8]}];
+}
+
+message NumFixed32 {
+    fixed32 c = 1 [(buf.validate.field).fixed32 = {const: 5}];
+    fixed32 lt_f = 2 [(buf.validate.field).fixed32 = {lt: 10}];
+    fixed32 lte_f = 3 [(buf.validate.field).fixed32 = {lte: 10}];
+    fixed32 gt_f = 4 [(buf.validate.field).fixed32 = {gt: 10}];
+    fixed32 gte_f = 5 [(buf.validate.field).fixed32 = {gte: 10}];
+    fixed32 gt_lt = 6 [(buf.validate.field).fixed32 = {gt: 5, lt: 10}];
+    fixed32 gte_lte = 7 [(buf.validate.field).fixed32 = {gte: 5, lte: 10}];
+    fixed32 gt_lte = 8 [(buf.validate.field).fixed32 = {gt: 5, lte: 10}];
+    fixed32 gte_lt = 9 [(buf.validate.field).fixed32 = {gte: 5, lt: 10}];
+    fixed32 ex_gt_lt = 10 [(buf.validate.field).fixed32 = {gt: 10, lt: 5}];
+    fixed32 ex_gte_lte = 11 [(buf.validate.field).fixed32 = {gte: 10, lte: 5}];
+    fixed32 ex_gt_lte = 12 [(buf.validate.field).fixed32 = {gt: 10, lte: 5}];
+    fixed32 ex_gte_lt = 13 [(buf.validate.field).fixed32 = {gte: 10, lt: 5}];
+    fixed32 eq_gte_lte = 14 [(buf.validate.field).fixed32 = {gte: 5, lte: 5}];
+    fixed32 in_f = 15 [(buf.validate.field).fixed32 = {in: [1, 2, 3]}];
+    fixed32 not_in_f = 16 [(buf.validate.field).fixed32 = {not_in: [7, 8]}];
+}
+
+message NumFixed64 {
+    fixed64 c = 1 [(buf.validate.field).fixed64 = {const: 5}];
+    fixed64 lt_f = 2 [(buf.validate.field).fixed64 = {lt: 10}];
+    fixed64 lte_f = 3 [(buf.validate.field).fixed64 = {lte: 10}];
+    fixed64 gt_f = 4 [(buf.validate.field).fixed64 = {gt: 10}];
+    fixed64 gte_f = 5 [(buf.validate.field).fixed64 = {gte: 10}];
+    fixed64 gt_lt = 6 [(buf.validate.field).fixed64 = {gt: 5, lt: 10}];
+    fixed64 gte_lte = 7 [(buf.validate.field).fixed64 = {gte: 5, lte: 10}];
+    fixed64 gt_lte = 8 [(buf.validate.field).fixed64 = {gt: 5, lte: 10}];
+    fixed64 gte_lt = 9 [(buf.validate.field).fixed64 = {gte: 5, lt: 10}];
+    fixed64 ex_gt_lt = 10 [(buf.validate.field).fixed64 = {gt: 10, lt: 5}];
+    fixed64 ex_gte_lte = 11 [(buf.validate.field).fixed64 = {gte: 10, lte: 5}];
+    fixed64 ex_gt_lte = 12 [(buf.validate.field).fixed64 = {gt: 10, lte: 5}];
+    fixed64 ex_gte_lt = 13 [(buf.validate.field).fixed64 = {gte: 10, lt: 5}];
+    fixed64 eq_gte_lte = 14 [(buf.validate.field).fixed64 = {gte: 5, lte: 5}];
+    fixed64 in_f = 15 [(buf.validate.field).fixed64 = {in: [1, 2, 3]}];
+    fixed64 not_in_f = 16 [(buf.validate.field).fixed64 = {not_in: [7, 8]}];
+}
+
+message NumSFixed32 {
+    sfixed32 c = 1 [(buf.validate.field).sfixed32 = {const: 5}];
+    sfixed32 lt_f = 2 [(buf.validate.field).sfixed32 = {lt: 10}];
+    sfixed32 lte_f = 3 [(buf.validate.field).sfixed32 = {lte: 10}];
+    sfixed32 gt_f = 4 [(buf.validate.field).sfixed32 = {gt: 10}];
+    sfixed32 gte_f = 5 [(buf.validate.field).sfixed32 = {gte: 10}];
+    sfixed32 gt_lt = 6 [(buf.validate.field).sfixed32 = {gt: 5, lt: 10}];
+    sfixed32 gte_lte = 7 [(buf.validate.field).sfixed32 = {gte: 5, lte: 10}];
+    sfixed32 gt_lte = 8 [(buf.validate.field).sfixed32 = {gt: 5, lte: 10}];
+    sfixed32 gte_lt = 9 [(buf.validate.field).sfixed32 = {gte: 5, lt: 10}];
+    sfixed32 ex_gt_lt = 10 [(buf.validate.field).sfixed32 = {gt: 10, lt: 5}];
+    sfixed32 ex_gte_lte = 11 [(buf.validate.field).sfixed32 = {gte: 10, lte: 5}];
+    sfixed32 ex_gt_lte = 12 [(buf.validate.field).sfixed32 = {gt: 10, lte: 5}];
+    sfixed32 ex_gte_lt = 13 [(buf.validate.field).sfixed32 = {gte: 10, lt: 5}];
+    sfixed32 eq_gte_lte = 14 [(buf.validate.field).sfixed32 = {gte: 5, lte: 5}];
+    sfixed32 in_f = 15 [(buf.validate.field).sfixed32 = {in: [1, 2, 3]}];
+    sfixed32 not_in_f = 16 [(buf.validate.field).sfixed32 = {not_in: [7, 8]}];
+}
+
+message NumSFixed64 {
+    sfixed64 c = 1 [(buf.validate.field).sfixed64 = {const: 5}];
+    sfixed64 lt_f = 2 [(buf.validate.field).sfixed64 = {lt: 10}];
+    sfixed64 lte_f = 3 [(buf.validate.field).sfixed64 = {lte: 10}];
+    sfixed64 gt_f = 4 [(buf.validate.field).sfixed64 = {gt: 10}];
+    sfixed64 gte_f = 5 [(buf.validate.field).sfixed64 = {gte: 10}];
+    sfixed64 gt_lt = 6 [(buf.validate.field).sfixed64 = {gt: 5, lt: 10}];
+    sfixed64 gte_lte = 7 [(buf.validate.field).sfixed64 = {gte: 5, lte: 10}];
+    sfixed64 gt_lte = 8 [(buf.validate.field).sfixed64 = {gt: 5, lte: 10}];
+    sfixed64 gte_lt = 9 [(buf.validate.field).sfixed64 = {gte: 5, lt: 10}];
+    sfixed64 ex_gt_lt = 10 [(buf.validate.field).sfixed64 = {gt: 10, lt: 5}];
+    sfixed64 ex_gte_lte = 11 [(buf.validate.field).sfixed64 = {gte: 10, lte: 5}];
+    sfixed64 ex_gt_lte = 12 [(buf.validate.field).sfixed64 = {gt: 10, lte: 5}];
+    sfixed64 ex_gte_lt = 13 [(buf.validate.field).sfixed64 = {gte: 10, lt: 5}];
+    sfixed64 eq_gte_lte = 14 [(buf.validate.field).sfixed64 = {gte: 5, lte: 5}];
+    sfixed64 in_f = 15 [(buf.validate.field).sfixed64 = {in: [1, 2, 3]}];
+    sfixed64 not_in_f = 16 [(buf.validate.field).sfixed64 = {not_in: [7, 8]}];
+}
+
+message NumFloat {
+    float c = 1 [(buf.validate.field).float = {const: 5}];
+    float lt_f = 2 [(buf.validate.field).float = {lt: 10}];
+    float lte_f = 3 [(buf.validate.field).float = {lte: 10}];
+    float gt_f = 4 [(buf.validate.field).float = {gt: 10}];
+    float gte_f = 5 [(buf.validate.field).float = {gte: 10}];
+    float gt_lt = 6 [(buf.validate.field).float = {gt: 5, lt: 10}];
+    float gte_lte = 7 [(buf.validate.field).float = {gte: 5, lte: 10}];
+    float gt_lte = 8 [(buf.validate.field).float = {gt: 5, lte: 10}];
+    float gte_lt = 9 [(buf.validate.field).float = {gte: 5, lt: 10}];
+    float ex_gt_lt = 10 [(buf.validate.field).float = {gt: 10, lt: 5}];
+    float ex_gte_lte = 11 [(buf.validate.field).float = {gte: 10, lte: 5}];
+    float ex_gt_lte = 12 [(buf.validate.field).float = {gt: 10, lte: 5}];
+    float ex_gte_lt = 13 [(buf.validate.field).float = {gte: 10, lt: 5}];
+    float eq_gte_lte = 14 [(buf.validate.field).float = {gte: 5, lte: 5}];
+    float in_f = 15 [(buf.validate.field).float = {in: [1, 2, 3]}];
+    float not_in_f = 16 [(buf.validate.field).float = {not_in: [7, 8]}];
+    float fin = 17 [(buf.validate.field).float = {finite: true}];
+}
+
+message NumDouble {
+    double c = 1 [(buf.validate.field).double = {const: 5}];
+    double lt_f = 2 [(buf.validate.field).double = {lt: 10}];
+    double lte_f = 3 [(buf.validate.field).double = {lte: 10}];
+    double gt_f = 4 [(buf.validate.field).double = {gt: 10}];
+    double gte_f = 5 [(buf.validate.field).double = {gte: 10}];
+    double gt_lt = 6 [(buf.validate.field).double = {gt: 5, lt: 10}];
+    double gte_lte = 7 [(buf.validate.field).double = {gte: 5, lte: 10}];
+    double gt_lte = 8 [(buf.validate.field).double = {gt: 5, lte: 10}];
+    double gte_lt = 9 [(buf.validate.field).double = {gte: 5, lt: 10}];
+    double ex_gt_lt = 10 [(buf.validate.field).double = {gt: 10, lt: 5}];
+    double ex_gte_lte = 11 [(buf.validate.field).double = {gte: 10, lte: 5}];
+    double ex_gt_lte = 12 [(buf.validate.field).double = {gt: 10, lte: 5}];
+    double ex_gte_lt = 13 [(buf.validate.field).double = {gte: 10, lt: 5}];
+    double eq_gte_lte = 14 [(buf.validate.field).double = {gte: 5, lte: 5}];
+    double in_f = 15 [(buf.validate.field).double = {in: [1, 2, 3]}];
+    double not_in_f = 16 [(buf.validate.field).double = {not_in: [7, 8]}];
+    double fin = 17 [(buf.validate.field).double = {finite: true}];
+}
+
+message StrCases {
+    string const_f = 1 [(buf.validate.field).string.const = "abc"];
+    string len_f = 2 [(buf.validate.field).string.len = 3];
+    string min_len_f = 3 [(buf.validate.field).string.min_len = 2];
+    string max_len_f = 4 [(buf.validate.field).string.max_len = 3];
+    string len_bytes_f = 5 [(buf.validate.field).string.len_bytes = 4];
+    string min_bytes_f = 6 [(buf.validate.field).string.min_bytes = 3];
+    string max_bytes_f = 7 [(buf.validate.field).string.max_bytes = 4];
+    string prefix_f = 8 [(buf.validate.field).string.prefix = "pre"];
+    string suffix_f = 9 [(buf.validate.field).string.suffix = "suf"];
+    string contains_f = 10 [(buf.validate.field).string.contains = "mid"];
+    string not_contains_f = 11 [(buf.validate.field).string.not_contains = "bad"];
+    string in_f = 12 [(buf.validate.field).string = {in: ["a", "b"]}];
+    string not_in_f = 13 [(buf.validate.field).string = {not_in: ["x", "y"]}];
+    string both_len = 14 [(buf.validate.field).string = {min_len: 2, max_len: 4}];
+}
+
+message StrPatterns {
+    string slug = 1 [(buf.validate.field).string.pattern = "^[a-z0-9]+$"];
+    string alt = 2 [(buf.validate.field).string.pattern = "^(foo|bar)-\\d{2,3}$"];
+    string dot = 3 [(buf.validate.field).string.pattern = "^a.c$"];
+    string fold = 4 [(buf.validate.field).string.pattern = "(?i)^hello"];
+    string search = 5 [(buf.validate.field).string.pattern = "foo"];
+    string negated = 6 [(buf.validate.field).string.pattern = "^[^a-z]+$"];
+    string lazy = 7 [(buf.validate.field).string.pattern = "^a+?b*$"];
+}
+
+message BytesCases {
+    bytes const_f = 1 [(buf.validate.field).bytes.const = "\x01\x02"];
+    bytes len_f = 2 [(buf.validate.field).bytes.len = 3];
+    bytes min_len_f = 3 [(buf.validate.field).bytes.min_len = 2];
+    bytes max_len_f = 4 [(buf.validate.field).bytes.max_len = 3];
+    bytes prefix_f = 5 [(buf.validate.field).bytes.prefix = "\x01"];
+    bytes suffix_f = 6 [(buf.validate.field).bytes.suffix = "\x09"];
+    bytes contains_f = 7 [(buf.validate.field).bytes.contains = "\x05\x06"];
+    bytes in_f = 8 [(buf.validate.field).bytes = {in: ["\x01", "\x02\x03"]}];
+    bytes not_in_f = 9 [(buf.validate.field).bytes = {not_in: ["\x07"]}];
+}
+
+message BoolCases {
+    bool yes = 1 [(buf.validate.field).bool.const = true];
+    bool no = 2 [(buf.validate.field).bool.const = false];
+}
+
+message EnumCases {
+    Color const_f = 1 [(buf.validate.field).enum.const = 2];
+    Color defined = 2 [(buf.validate.field).enum.defined_only = true];
+    Color in_f = 3 [(buf.validate.field).enum = {in: [1, 2]}];
+    Color not_in_f = 4 [(buf.validate.field).enum = {not_in: [3]}];
+    Color both = 5 [(buf.validate.field).enum = {defined_only: true, not_in: [0]}];
+}
+
+message RepeatedCases {
+    repeated int32 min_items_f = 1 [(buf.validate.field).repeated.min_items = 2];
+    repeated int32 max_items_f = 2 [(buf.validate.field).repeated.max_items = 3];
+    repeated int32 both_f = 3 [(buf.validate.field).repeated = {min_items: 1, max_items: 2}];
+    repeated int32 unique_ints = 4 [(buf.validate.field).repeated.unique = true];
+    repeated string unique_strings = 5 [(buf.validate.field).repeated.unique = true];
+    repeated bytes unique_bytes = 6 [(buf.validate.field).repeated.unique = true];
+    repeated double unique_doubles = 7 [(buf.validate.field).repeated.unique = true];
+    repeated Color unique_enums = 8 [(buf.validate.field).repeated.unique = true];
+    repeated string item_strings = 9 [(buf.validate.field).repeated.items.string.min_len = 2];
+    repeated int32 item_ints = 10 [(buf.validate.field).repeated.items.int32 = {gt: 0, lt: 100}];
+    repeated Color item_enums = 11 [(buf.validate.field).repeated.items.enum.defined_only = true];
+    repeated Leaf item_messages = 12;
+    repeated google.protobuf.Duration item_durations = 13 [(buf.validate.field).repeated.items.duration.lte = {seconds: 10}];
+    repeated string unique_items = 14 [(buf.validate.field).repeated = {unique: true, items: {string: {min_len: 1}}, min_items: 1}];
+    repeated int32 item_ignore = 15 [(buf.validate.field).repeated.items = {ignore: IGNORE_IF_ZERO_VALUE, int32: {gt: 5}}];
+    repeated double item_floats = 16 [(buf.validate.field).repeated.items.double = {gte: 0.5, finite: true}];
+}
+
+message MapCases {
+    map<string, int32> min_pairs_f = 1 [(buf.validate.field).map.min_pairs = 1];
+    map<string, int32> max_pairs_f = 2 [(buf.validate.field).map.max_pairs = 2];
+    map<string, int32> key_rules = 3 [(buf.validate.field).map.keys.string = {min_len: 2, pattern: "^[a-z]+$"}];
+    map<string, int32> value_rules = 4 [(buf.validate.field).map.values.int32.gt = 0];
+    map<string, Leaf> message_values = 5;
+    map<int32, string> int_keys = 6 [(buf.validate.field).map = {keys: {int32: {gt: 0}}, values: {string: {min_len: 1}}}];
+    map<bool, string> bool_keys = 7 [(buf.validate.field).map.values.string.min_len = 1];
+    map<uint64, Color> uint_keys = 8 [(buf.validate.field).map.values.enum.defined_only = true];
+    map<string, string> quoted_keys = 9 [(buf.validate.field).map.values.string.min_len = 1];
+    map<string, google.protobuf.Duration> duration_values = 10 [(buf.validate.field).map.values.duration.gt = {seconds: 0}];
+}
+
+message RequiredCases {
+    Leaf msg = 1 [(buf.validate.field).required = true];
+    string str = 2 [(buf.validate.field).required = true];
+    int32 num = 3 [(buf.validate.field).required = true];
+    bytes raw = 4 [(buf.validate.field).required = true];
+    Color color = 5 [(buf.validate.field).required = true];
+    repeated string list = 6 [(buf.validate.field).required = true];
+    map<string, string> dict = 7 [(buf.validate.field).required = true];
+    bool flag = 8 [(buf.validate.field).required = true];
+    double real = 9 [(buf.validate.field).required = true];
+    google.protobuf.Duration dur = 10 [(buf.validate.field).required = true];
+    google.protobuf.Timestamp ts = 11 [(buf.validate.field).required = true];
+}
+
+message IgnoreCases {
+    string str_zero = 1 [(buf.validate.field) = {ignore: IGNORE_IF_ZERO_VALUE, string: {min_len: 3}}];
+    int32 num_zero = 2 [(buf.validate.field) = {ignore: IGNORE_IF_ZERO_VALUE, int32: {gt: 5}}];
+    repeated int32 list_zero = 3 [(buf.validate.field) = {ignore: IGNORE_IF_ZERO_VALUE, repeated: {min_items: 2}}];
+    Color enum_zero = 4 [(buf.validate.field) = {ignore: IGNORE_IF_ZERO_VALUE, enum: {defined_only: true, not_in: [0, 9]}}];
+    string str_always = 5 [(buf.validate.field) = {ignore: IGNORE_ALWAYS, string: {min_len: 3}}];
+    Leaf msg_always = 6 [(buf.validate.field).ignore = IGNORE_ALWAYS];
+    bytes bytes_zero = 7 [(buf.validate.field) = {ignore: IGNORE_IF_ZERO_VALUE, bytes: {min_len: 2}}];
+    map<string, int32> map_zero = 8 [(buf.validate.field) = {ignore: IGNORE_IF_ZERO_VALUE, map: {min_pairs: 1}}];
+    Leaf msg_zero = 9 [(buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE];
+    string str_unspecified = 10 [(buf.validate.field).string.min_len = 3];
+    google.protobuf.Duration dur_zero = 11 [(buf.validate.field) = {ignore: IGNORE_IF_ZERO_VALUE, duration: {gt: {seconds: 5}}}];
+}
+
+message OneofCases {
+    oneof pick {
+        option (buf.validate.oneof).required = true;
+        string a = 1 [(buf.validate.field).string.min_len = 2];
+        int32 b = 2 [(buf.validate.field).int32.gt = 0];
+        Leaf c = 3;
+        int32 z = 4 [(buf.validate.field) = {ignore: IGNORE_IF_ZERO_VALUE, int32: {gt: 3}}];
+    }
+    oneof free {
+        string x = 5;
+        string y = 6 [(buf.validate.field).string.min_len = 1];
+        int32 w = 7 [(buf.validate.field).required = true];
+    }
+}
+
+message Outer {
+    message Nested {
+        string id = 1 [(buf.validate.field).string.min_len = 3];
+        Leaf leaf = 2;
+    }
+    Nested nested = 1;
+    repeated Nested nesteds = 2;
+    map<string, Nested> by_name = 3;
+    Leaf leaf = 4 [(buf.validate.field).required = true];
+    repeated Leaf leaves = 5 [(buf.validate.field).repeated.min_items = 1];
+    string owner_id = 6 [(buf.validate.field).string.min_len = 1];
+}
+
+message DurationCases {
+    google.protobuf.Duration c = 1 [(buf.validate.field).duration.const = {seconds: 5}];
+    google.protobuf.Duration lt_f = 2 [(buf.validate.field).duration.lt = {seconds: 10}];
+    google.protobuf.Duration lte_f = 3 [(buf.validate.field).duration.lte = {seconds: 10}];
+    google.protobuf.Duration gt_f = 4 [(buf.validate.field).duration.gt = {seconds: 10}];
+    google.protobuf.Duration gte_f = 5 [(buf.validate.field).duration.gte = {seconds: 10}];
+    google.protobuf.Duration gt_lt = 6 [(buf.validate.field).duration = {gt: {seconds: 5}, lt: {seconds: 10}}];
+    google.protobuf.Duration gte_lte = 7 [(buf.validate.field).duration = {gte: {seconds: 5}, lte: {seconds: 10}}];
+    google.protobuf.Duration gt_lte = 8 [(buf.validate.field).duration = {gt: {seconds: 5}, lte: {seconds: 10}}];
+    google.protobuf.Duration gte_lt = 9 [(buf.validate.field).duration = {gte: {seconds: 5}, lt: {seconds: 10}}];
+    google.protobuf.Duration ex_gt_lt = 10 [(buf.validate.field).duration = {gt: {seconds: 10}, lt: {seconds: 5}}];
+    google.protobuf.Duration ex_gte_lte = 11 [(buf.validate.field).duration = {gte: {seconds: 10}, lte: {seconds: 5}}];
+    google.protobuf.Duration ex_gt_lte = 12 [(buf.validate.field).duration = {gt: {seconds: 10}, lte: {seconds: 5}}];
+    google.protobuf.Duration ex_gte_lt = 13 [(buf.validate.field).duration = {gte: {seconds: 10}, lt: {seconds: 5}}];
+    google.protobuf.Duration nanos = 14 [(buf.validate.field).duration = {gte: {seconds: 1, nanos: 500000000}, lt: {seconds: 2}}];
+}
+
+message TimestampCases {
+    google.protobuf.Timestamp c = 1 [(buf.validate.field).timestamp.const = {seconds: 1000}];
+    google.protobuf.Timestamp lt_f = 2 [(buf.validate.field).timestamp.lt = {seconds: 2000}];
+    google.protobuf.Timestamp lte_f = 3 [(buf.validate.field).timestamp.lte = {seconds: 2000}];
+    google.protobuf.Timestamp gt_f = 4 [(buf.validate.field).timestamp.gt = {seconds: 2000}];
+    google.protobuf.Timestamp gte_f = 5 [(buf.validate.field).timestamp.gte = {seconds: 2000}];
+    google.protobuf.Timestamp gt_lt = 6 [(buf.validate.field).timestamp = {gt: {seconds: 1000}, lt: {seconds: 2000}}];
+    google.protobuf.Timestamp gte_lte = 7 [(buf.validate.field).timestamp = {gte: {seconds: 1000}, lte: {seconds: 2000}}];
+    google.protobuf.Timestamp ex_gt_lt = 8 [(buf.validate.field).timestamp = {gt: {seconds: 2000}, lt: {seconds: 1000}}];
+    google.protobuf.Timestamp ex_gte_lte = 9 [(buf.validate.field).timestamp = {gte: {seconds: 2000}, lte: {seconds: 1000}}];
+    google.protobuf.Timestamp lt_now = 10 [(buf.validate.field).timestamp.lt_now = true];
+    google.protobuf.Timestamp gt_now = 11 [(buf.validate.field).timestamp.gt_now = true];
+    google.protobuf.Timestamp within = 12 [(buf.validate.field).timestamp.within = {seconds: 60}];
+    google.protobuf.Timestamp gt_now_lt = 13 [(buf.validate.field).timestamp = {gt_now: true, lt: {seconds: 4000000000}}];
+}
+
+message NoRules {
+    string free = 1;
+    int32 any = 2;
+}

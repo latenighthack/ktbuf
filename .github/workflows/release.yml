@@ -45,7 +45,7 @@ jobs:
           exit 1
         fi
     - name: Publish and release
-      run: ./gradlew :library:publishToMavenCentral :rpc:publishToMavenCentral :patch:publishToMavenCentral :server:publishToMavenCentral :test:publishToMavenCentral
+      run: ./gradlew :library:publishToMavenCentral :validate:publishToMavenCentral :rpc:publishToMavenCentral :patch:publishToMavenCentral :server:publishToMavenCentral :test:publishToMavenCentral
         --no-configuration-cache --stacktrace
       env:
         ORG_GRADLE_PROJECT_mavenCentralUsername: ${{ secrets.MAVEN_CENTRAL_USERNAME }}

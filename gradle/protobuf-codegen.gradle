@@ -17,6 +17,7 @@ abstract class GenerateKotlinProtos extends DefaultTask {
     @InputFile @PathSensitive(PathSensitivity.NONE)
     abstract RegularFileProperty getGeneratorExecutable()
     @Input abstract ListProperty<String> getIncludeDirectories()
+    @Input abstract Property<Boolean> getValidate()
     @Input abstract Property<String> getExpectedProtocVersion()
     @Input abstract Property<String> getExpectedGeneratorVersion()
     @Input abstract Property<Boolean> getCustomProtoc()
@@ -66,6 +67,7 @@ abstract class GenerateKotlinProtos extends DefaultTask {
         File staged = new File(temporaryDir, 'generated')
         staged.deleteDir(); staged.mkdirs()
         def arguments = [protoc.absolutePath, "--plugin=protoc-gen-kt=${generator.absolutePath}", "--kt_out=${staged.absolutePath}", '-I', source.absolutePath]
+        if (validate.get()) arguments.add('--kt_opt=validate=true')
         includeDirectories.get().each { arguments.addAll(['-I', it]) }
         arguments.addAll(schemas.collect { it.absolutePath })
         def errors = new ByteArrayOutputStream()
@@ -91,13 +93,19 @@ def tool = { String name, String property ->
         }
     )
 }
-def includes = providers.gradleProperty('protoIncludeDirs').map { value -> value.split(java.io.File.pathSeparator).findAll { it }.collect { file(it).canonicalPath } }.orElse([])
+// Per-project settings (set before applying this script, like protobufSourceDir):
+//   protobufValidate     = true            generate buf.validate code (protoc-gen-kt validate=true)
+//   protobufIncludeDirs  = ["src/protoInclude"]   directories searched for imports but never generated
+def validateEnabled = project.ext.has('protobufValidate') ? (project.ext.protobufValidate as boolean) : false
+def projectIncludes = (project.ext.has('protobufIncludeDirs') ? project.ext.protobufIncludeDirs : []).collect { file(it).canonicalPath }
+def includes = providers.gradleProperty('protoIncludeDirs').map { value -> value.split(java.io.File.pathSeparator).findAll { it }.collect { file(it).canonicalPath } }.orElse([]).map { projectIncludes + it }
 tasks.register('generateProtoKotlin', GenerateKotlinProtos) {
     description = 'Generates Kotlin with explicitly identified protoc and protoc-gen-kt tools.'
     group = 'build'
     sourceDirectory.set(layout.dir(providers.gradleProperty('protoSourceDir').map { file(it) }.orElse(file(project.ext.protobufSourceDir))))
     generatedDirectory.set(layout.dir(providers.gradleProperty('protoOutputDir').map { file(it) }.orElse(layout.buildDirectory.dir('generated/proto/kotlin').map { it.asFile })))
     includeDirectories.set(includes)
+    validate.set(validateEnabled)
     importedSchemas.from(includes.map { paths -> paths.collect { fileTree(it) { include '**/*.proto' } } })
     protocExecutable.set(layout.file(tool('protoc', 'protocPath')))
     generatorExecutable.set(layout.file(tool('protoc-gen-kt', 'protocGenKtPath')))
