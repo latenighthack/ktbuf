@@ -5,6 +5,10 @@ import org.jetbrains.kotlin.gradle.targets.native.tasks.KotlinNativeTest
 import org.gradle.api.services.BuildService
 import org.gradle.api.services.BuildServiceParameters
 import org.gradle.api.file.RegularFileProperty
+import org.gradle.api.file.ConfigurableFileCollection
+import org.gradle.api.file.FileCollection
+import org.gradle.api.provider.Property
+import org.gradle.api.tasks.SourceSetContainer
 import java.util.concurrent.TimeUnit
 
 plugins {
@@ -29,16 +33,47 @@ abstract class TransportPeerService : BuildService<TransportPeerService.Paramete
         process?.let { it.destroy(); if (!it.waitFor(3, TimeUnit.SECONDS)) it.destroyForcibly() }
     }
 }
+// Real ktbuf Ktor server (generated Conformance service via serveAll) that requires the
+// ktbuf.stream.v1 subprotocol; launched from :server's test classpath.
+evaluationDependsOn(":server")
+val strictServerClasspath: FileCollection = project(":server").the<SourceSetContainer>()["test"].runtimeClasspath
+
+abstract class StrictServerService : BuildService<StrictServerService.Parameters>, AutoCloseable {
+    interface Parameters : BuildServiceParameters { val classpath: ConfigurableFileCollection; val javaHome: Property<String> }
+    private var process: Process? = null
+    private var address: String? = null
+    @Synchronized fun url(): String {
+        if (address == null) {
+            val java = File(parameters.javaHome.get(), "bin/java").absolutePath
+            val child = ProcessBuilder(java, "-cp", parameters.classpath.asPath, "StrictFixtureServerKt", "--strict").redirectError(ProcessBuilder.Redirect.INHERIT).start()
+            process = child
+            address = checkNotNull(child.inputStream.bufferedReader().readLine()) { "Strict ktbuf server failed to start" }
+        }
+        return checkNotNull(address)
+    }
+    override fun close() {
+        process?.let { it.destroy(); if (!it.waitFor(3, TimeUnit.SECONDS)) it.destroyForcibly() }
+    }
+}
+val strictServer = gradle.sharedServices.registerIfAbsent("ktbufStrictServer", StrictServerService::class) {
+    parameters.classpath.from(strictServerClasspath)
+    parameters.javaHome.set(System.getProperty("java.home"))
+}
 val transportPeer = gradle.sharedServices.registerIfAbsent("ktbufTransportPeer", TransportPeerService::class) {
     parameters.script.set(layout.projectDirectory.file("src/testFixtures/transport_peer.py"))
 }
 tasks.withType<KotlinJsTest>().configureEach {
     usesService(transportPeer)
+    usesService(strictServer)
     inputs.file(layout.projectDirectory.file("src/testFixtures/transport_peer.py"))
+    inputs.files(strictServerClasspath)
     outputs.upToDateWhen { false }
     doFirst {
         val url = transportPeer.get().url()
         environment("KTBUF_PEER_URL", url)
+        val serverUrl = strictServer.get().url()
+        environment("KTBUF_SERVER_URL", serverUrl)
+        rootProject.layout.buildDirectory.file("strict-server-url.txt").get().asFile.apply { parentFile.mkdirs(); writeText(serverUrl) }
         rootProject.layout.buildDirectory.file("transport-peer-url.txt").get().asFile.apply { parentFile.mkdirs(); writeText(url) }
     }
 }
@@ -96,6 +131,12 @@ kotlin {
                 // Patched 4.x preserves the declared Android compile-SDK floor.
                 api(libs.okhttp3.okhttp)
                 api(libs.okio)
+            }
+        }
+
+        val jsTest by getting {
+            dependencies {
+                implementation(project(":conformance"))
             }
         }
 

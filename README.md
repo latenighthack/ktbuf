@@ -919,8 +919,9 @@ For client streaming, the server sends exactly one response frame. The client fa
 or more than one. The client waits for the first request (or for the request flow to complete) before opening the
 socket.
 
-**Legacy peers.** The server also registers every streaming route without a subprotocol, for peers that offer none. On
-those connections a text frame is an error (`INVALID_ARGUMENT`), and the client's `closeOutbound()` fails with `UNIMPLEMENTED`
+**Legacy peers.** Every streaming route (server, client and bidirectional) is registered both with the `ktbuf.stream.v1`
+subprotocol and without it, so peers that offer none are still served. Only the half-close marker requires the negotiated
+protocol: on those connections a text frame is an error (`INVALID_ARGUMENT`), and the client's `closeOutbound()` fails with `UNIMPLEMENTED`
 ("Peer does not support request half-close").
 
 **Cancellation.** There is no in-band cancel message. A client cancels by closing or aborting the socket, and the
