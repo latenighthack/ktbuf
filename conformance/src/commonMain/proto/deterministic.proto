@@ -1,0 +1,61 @@
+syntax = "proto3";
+
+package conformance.v1;
+
+option java_package = "com.latenighthack.ktbuf.conformance.v1";
+
+// Fixture for the deterministic-encoding goldens. The golden bytes are produced by
+// Go's google.golang.org/protobuf with proto.MarshalOptions{Deterministic: true}
+// (see tools/go-goldens), never by ktbuf. Deterministic mode sorts map entries by
+// key, which is what the Kotlin encoder must reproduce byte for byte.
+
+// One map per valid map key type, so every key ordering rule is exercised.
+message ScalarKeyMaps {
+  map<int32, string> by_int32 = 1;
+  map<int64, string> by_int64 = 2;
+  map<uint32, string> by_uint32 = 3;
+  map<uint64, string> by_uint64 = 4;
+  map<sint32, string> by_sint32 = 5;
+  map<sint64, string> by_sint64 = 6;
+  map<fixed32, string> by_fixed32 = 7;
+  map<fixed64, string> by_fixed64 = 8;
+  map<sfixed32, string> by_sfixed32 = 9;
+  map<sfixed64, string> by_sfixed64 = 10;
+  map<bool, string> by_bool = 11;
+  map<string, string> by_string = 12;
+}
+
+// Maps nested inside map values and repeated fields, recursively.
+message NestedMaps {
+  map<string, ScalarKeyMaps> by_name = 1;
+  map<int32, NestedMaps> children = 2;
+  repeated ScalarKeyMaps list = 3;
+}
+
+enum Flavor {
+  FLAVOR_UNKNOWN = 0;
+  FLAVOR_SWEET = 1;
+  FLAVOR_SOUR = 2;
+  FLAVOR_BITTER = 7;
+}
+
+message Pip {
+  int32 id = 1;
+  string label = 2;
+}
+
+// Map values of different kinds: bytes, varint scalar, enum and message.
+message MapValueKinds {
+  map<string, bytes> blobs = 1;
+  map<string, int64> counts = 2;
+  map<int32, Flavor> flavors = 3;
+  map<string, Pip> pips = 4;
+}
+
+// Known fields interleaved with numbers (2, 4, 100) that the Go side attaches as
+// unknown fields, to pin unknown-field ordering on re-encode.
+message WithUnknown {
+  int32 id = 1;
+  map<string, int32> scores = 3;
+  string name = 5;
+}
