@@ -5,6 +5,7 @@ import com.latenighthack.ktbuf.ProtobufInputStream
 import com.latenighthack.ktbuf.ProtobufOutputStream
 import com.latenighthack.ktbuf.ProtobufReader
 import com.latenighthack.ktbuf.ProtobufWriter
+import com.latenighthack.ktbuf.ProtoKeyOrder
 import com.latenighthack.ktbuf.bytes.MutableLinkedByteArray
 import com.latenighthack.ktbuf.proto.Codes
 
@@ -145,9 +146,8 @@ data class ErrorInfo(
         if (reason.isNotEmpty()) writer.encode(reason, 1)
         if (domain.isNotEmpty()) writer.encode(domain, 2)
         metadata.entries
-            .map { it to it.key.encodeToByteArray() }
-            .sortedWith { a, b -> compareUnsigned(a.second, b.second) }
-            .forEach { (entry, _) ->
+            .sortedWith { a, b -> ProtoKeyOrder.utf8String.compare(a.key, b.key) }
+            .forEach { entry ->
                 writer.encode(3) {
                     encode(entry.key, 1)
                     encode(entry.value, 2)
@@ -203,13 +203,4 @@ data class ErrorInfo(
             return ErrorInfo(reason, domain, metadata.toMap(), if (hasUnknown) unknown.toByteArray() else null)
         }
     }
-}
-
-private fun compareUnsigned(a: ByteArray, b: ByteArray): Int {
-    val shared = minOf(a.size, b.size)
-    for (i in 0 until shared) {
-        val diff = (a[i].toInt() and 0xff) - (b[i].toInt() and 0xff)
-        if (diff != 0) return diff
-    }
-    return a.size - b.size
 }
