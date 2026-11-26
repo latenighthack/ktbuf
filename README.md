@@ -159,6 +159,17 @@ kotlin {
 Executable contents and every configured schema import are task inputs, so changing the compiler, the generator or an
 imported `.proto` invalidates the cached output.
 
+### Well-known types (Timestamp and Duration)
+
+`google/protobuf/timestamp.proto` and `duration.proto` are generated like any other schema, into package
+`com.google.protobuf` (their `java_package`). To get them, put copies at `google/protobuf/timestamp.proto` and
+`google/protobuf/duration.proto` under your proto source directory (this repository vendors them in
+`conformance/src/commonMain/proto/google/protobuf`), or pass them to `protoc` explicitly from its `include` directory.
+For exactly those two files `protoc-gen-kt` also writes `*.wkt.kt` with `toEpochMillis`, `ofEpochMillis`,
+`ofEpochSeconds`, `isValid`, `toInstant`, `toProtoTimestamp`, `toKotlinDuration`, `toProtoDuration`, `ofMillis` and
+`ofSeconds`. The `kotlin.time.Instant` helpers need Kotlin 2.3.0 or newer (stable there), so
+`timestamp.wkt.kt` does not compile on older compilers.
+
 ### What the generator supports
 
 - `proto3` syntax. Fields with explicit presence (`optional`) are **not** supported and are rejected with

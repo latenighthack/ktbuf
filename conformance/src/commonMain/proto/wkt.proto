@@ -1,0 +1,15 @@
+syntax = "proto3";
+
+package conformance.v1;
+
+import "google/protobuf/duration.proto";
+import "google/protobuf/timestamp.proto";
+
+option java_package = "com.latenighthack.ktbuf.conformance.v1";
+
+// Exercises the Timestamp/Duration helpers protoc-gen-kt emits for the vendored
+// google/protobuf/{timestamp,duration}.proto next to this file.
+message TimeHolder {
+  google.protobuf.Timestamp created = 1;
+  google.protobuf.Duration ttl = 2;
+}
