@@ -29,6 +29,13 @@ object ProtoConstants {
 interface ProtobufWriter {
     val length: Int
 
+    /**
+     * When true, generated code emits map entries sorted by key (and known fields in field-number
+     * order), matching Go's `proto.MarshalOptions{Deterministic: true}`. Nested writers inherit it.
+     * Defaults to false so existing implementations keep their behavior.
+     */
+    val deterministic: Boolean get() = false
+
     fun encode(value: Float, fieldNumber: Int?)
 
     fun encode(value: Double, fieldNumber: Int?)
@@ -74,11 +81,25 @@ data class ProtobufOutputLimits(
 ) {
     init { require(maxMessageBytes >= 0 && maxDepth >= 0 && maxWork > 0) { "Invalid protobuf output limits" } }
 }
+/**
+ * Options for encoding. [deterministic] sorts map entries by key at every depth and emits known
+ * fields in ascending field-number order, byte-for-byte like Go's deterministic marshal. Unknown
+ * fields are still appended last in their stored order.
+ */
+data class ProtobufEncodeOptions(
+    val limits: ProtobufOutputLimits = ProtobufOutputLimits(),
+    val deterministic: Boolean = false,
+) {
+    companion object {
+        val Default = ProtobufEncodeOptions()
+        val Deterministic = ProtobufEncodeOptions(deterministic = true)
+    }
+}
 class ProtobufOutputLimitException(message: String) : IllegalArgumentException(message)
 
 private val utf8ReplacementSize = "\uD800".encodeToByteArray().size
 
-private class OutputBudget(val limits: ProtobufOutputLimits) {
+private class OutputBudget(val limits: ProtobufOutputLimits, val deterministic: Boolean = false) {
     private var remaining = limits.maxWork
     private var failed: Throwable? = null
     fun ensureValid() { failed?.let { throw it } }
@@ -96,17 +117,21 @@ private class OutputBudget(val limits: ProtobufOutputLimits) {
     fun child(depth: Int) { ensureValid(); if (depth >= limits.maxDepth) reject("Protobuf output nesting limit exceeded") }
 }
 
-class ProtobufOutputStream(bufferSize: Int = 8192, limits: ProtobufOutputLimits) {
+class ProtobufOutputStream private constructor(bufferSize: Int, options: ProtobufEncodeOptions, @Suppress("UNUSED_PARAMETER") primary: Unit) {
     // Preserve existing constructor/default and companion encode JVM signatures.
-    constructor(bufferSize: Int = 8192) : this(bufferSize, ProtobufOutputLimits())
+    constructor(bufferSize: Int = 8192, limits: ProtobufOutputLimits) : this(bufferSize, ProtobufEncodeOptions(limits), Unit)
+    constructor(bufferSize: Int = 8192) : this(bufferSize, ProtobufEncodeOptions.Default, Unit)
+    constructor(options: ProtobufEncodeOptions, bufferSize: Int = 8192) : this(bufferSize, options, Unit)
     companion object {
         fun encode(writer: ProtobufWriter.() -> Unit): ByteArray = encode(ProtobufOutputLimits(), writer)
         fun encode(limits: ProtobufOutputLimits, writer: ProtobufWriter.() -> Unit): ByteArray =
             ProtobufOutputStream(limits = limits).apply { write { it.writer() } }.toByteArray()
+        fun encode(options: ProtobufEncodeOptions, writer: ProtobufWriter.() -> Unit): ByteArray =
+            ProtobufOutputStream(options).apply { write { it.writer() } }.toByteArray()
     }
 
-    private val output = MutableLinkedByteArray(bufferSize, maxSize = limits.maxMessageBytes)
-    private val writer = ScopedProtobufWriter(output, limits)
+    private val output = MutableLinkedByteArray(bufferSize, maxSize = options.limits.maxMessageBytes)
+    private val writer = ScopedProtobufWriter(output, options)
 
     fun write(encoder: (ProtobufWriter) -> Unit) {
         writer.ensureValid()
@@ -130,6 +155,9 @@ open class ScopedProtobufWriter private constructor(
 ) : ProtobufWriter {
     constructor(output: MutableLinkedByteArray) : this(output, ProtobufOutputLimits())
     constructor(output: MutableLinkedByteArray, limits: ProtobufOutputLimits) : this(output, OutputBudget(limits), 0)
+    constructor(output: MutableLinkedByteArray, options: ProtobufEncodeOptions) :
+        this(output, OutputBudget(options.limits, options.deterministic), 0)
+    override val deterministic: Boolean get() = budget.deterministic
     internal fun ensureValid() = budget.ensureValid()
     internal fun poison(failure: Throwable) = budget.poison(failure)
     private val tempBuffer = ByteArray(12)
