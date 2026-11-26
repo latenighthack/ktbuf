@@ -51,8 +51,8 @@ All artifacts are published to Maven Central under the group `com.latenighthack.
 kotlin {
     sourceSets {
         commonMain.dependencies {
-            implementation("com.latenighthack.ktbuf:ktbuf-library:1.1.15")
-            implementation("com.latenighthack.ktbuf:ktbuf-rpc:1.1.15")
+            implementation("com.latenighthack.ktbuf:ktbuf-library:1.2.0")
+            implementation("com.latenighthack.ktbuf:ktbuf-rpc:1.2.0")
         }
     }
 }
@@ -61,10 +61,10 @@ kotlin {
 ```kotlin
 // build.gradle.kts (JVM backend)
 dependencies {
-    implementation("com.latenighthack.ktbuf:ktbuf-library:1.1.15")
-    implementation("com.latenighthack.ktbuf:ktbuf-server:1.1.15")
-    testImplementation("com.latenighthack.ktbuf:ktbuf-test:1.1.15")
-    testImplementation("com.latenighthack.ktbuf:ktbuf-rpc:1.1.15")
+    implementation("com.latenighthack.ktbuf:ktbuf-library:1.2.0")
+    implementation("com.latenighthack.ktbuf:ktbuf-server:1.2.0")
+    testImplementation("com.latenighthack.ktbuf:ktbuf-test:1.2.0")
+    testImplementation("com.latenighthack.ktbuf:ktbuf-rpc:1.2.0")
 }
 ```
 
@@ -145,7 +145,7 @@ kotlin {
         val commonMain by getting {
             // Wiring the task provider makes every compile task depend on code generation.
             kotlin.srcDir(generateProtoKotlin)
-            dependencies { api("com.latenighthack.ktbuf:ktbuf-library:1.1.15") }
+            dependencies { api("com.latenighthack.ktbuf:ktbuf-library:1.2.0") }
         }
     }
 }
