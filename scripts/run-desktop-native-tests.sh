@@ -22,9 +22,9 @@ docker run --rm --platform "$platform" -v "$root:/work" -v "$tls:/tls:ro" -w "/w
   else
     cp /tls/ca.pem /etc/pki/ca-trust/source/anchors/ktbuf-test.pem && update-ca-trust
   fi
-  python3 -u '"$module"'/src/testFixtures/transport_peer.py > /tmp/peer.url &
-  python3 -u '"$module"'/src/testFixtures/transport_peer.py --tls /tls/server.pem /tls/server.key > /tmp/tls.url &
-  python3 -u '"$module"'/src/testFixtures/transport_peer.py --tls /tls/untrusted.pem /tls/untrusted.key > /tmp/untrusted.url &
+  python3 -u rpc/src/testFixtures/transport_peer.py > /tmp/peer.url &
+  python3 -u rpc/src/testFixtures/transport_peer.py --tls /tls/server.pem /tls/server.key > /tmp/tls.url &
+  python3 -u rpc/src/testFixtures/transport_peer.py --tls /tls/untrusted.pem /tls/untrusted.key > /tmp/untrusted.url &
   for _ in $(seq 50); do [ -s /tmp/peer.url ] && [ -s /tmp/tls.url ] && [ -s /tmp/untrusted.url ] && break; sleep 0.1; done
   export KTBUF_PEER_URL=$(head -1 /tmp/peer.url) KTBUF_TLS_PEER_URL=$(head -1 /tmp/tls.url) KTBUF_TLS_UNTRUSTED_PEER_URL=$(head -1 /tmp/untrusted.url)
   exec "$@"
