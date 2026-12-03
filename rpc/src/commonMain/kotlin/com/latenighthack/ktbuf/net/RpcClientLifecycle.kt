@@ -43,4 +43,10 @@ internal class RpcClientLifecycle {
         close()
         state.value.jobs.forEach { it.join() }
     }
+
+    /** Waits for the jobs that were running when the client closed; call only after [close]. No job can join afterwards. */
+    suspend fun awaitDrained() {
+        check(state.value.closed) { "awaitDrained requires a closed lifecycle" }
+        state.value.jobs.forEach { it.join() }
+    }
 }

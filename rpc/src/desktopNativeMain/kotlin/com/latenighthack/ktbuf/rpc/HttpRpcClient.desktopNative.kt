@@ -1,5 +1,9 @@
 package com.latenighthack.ktbuf.rpc
 
+import com.latenighthack.ktbuf.net.*
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import com.latenighthack.ktbuf.net.RpcResponseException
 import com.latenighthack.ktbuf.net.toPath
 import com.latenighthack.ktbuf.proto.Codes
@@ -10,23 +14,49 @@ import com.latenighthack.ktbuf.net.RpcServerStream
 import com.latenighthack.ktbuf.net.StreamTicketProvider
 
 @Suppress("EXPECT_ACTUAL_CLASSIFIERS_ARE_IN_BETA_WARNING")
-public actual class HttpRpcClient actual constructor(serverPath: String, useApiGateway: Boolean) : RpcClient {
-    /** Linux and Windows have no built-in transport; the timeout is accepted for a uniform API. */
-    actual constructor(serverPath: String, useApiGateway: Boolean, @Suppress("UNUSED_PARAMETER") callTimeoutMillis: Long) :
-        this(serverPath, useApiGateway)
-    /** Linux and Windows have no built-in transport; the ticket provider is accepted for a uniform API and never called. */
-    actual constructor(serverPath: String, useApiGateway: Boolean, @Suppress("UNUSED_PARAMETER") streamTicketProvider: StreamTicketProvider?, @Suppress("UNUSED_PARAMETER") streamTicketParameter: String) :
-        this(serverPath, useApiGateway)
+public actual class HttpRpcClient actual constructor(private val serverPath: String, private val useApiGateway: Boolean) : RpcClient {
+    private var callTimeoutMillis: Long? = null
+    actual constructor(serverPath: String, useApiGateway: Boolean, callTimeoutMillis: Long) : this(serverPath, useApiGateway) {
+        require(callTimeoutMillis > 0) { "Call timeout must be positive" }
+        this.callTimeoutMillis = callTimeoutMillis
+    }
+    private var streamTicketProvider: StreamTicketProvider? = null
+    private var streamTicketParameter: String = DEFAULT_STREAM_TICKET_PARAMETER
+    actual constructor(serverPath: String, useApiGateway: Boolean, streamTicketProvider: StreamTicketProvider?, streamTicketParameter: String) : this(serverPath, useApiGateway) {
+        require(streamTicketParameter.isNotBlank()) { "Stream ticket parameter must not be blank" }
+        this.streamTicketProvider = streamTicketProvider
+        this.streamTicketParameter = streamTicketParameter
+    }
     private val lifecycle = com.latenighthack.ktbuf.net.RpcClientLifecycle()
-    actual fun close() = lifecycle.close()
-    actual suspend fun closeAndJoin() = lifecycle.closeAndJoin()
+
+    // One Ktor client per HttpRpcClient (WebSockets installed for streaming). It is closed only after the lifecycle
+    // is closed and every in-flight call has finished, so a running call never loses its engine.
+    // Streaming (T04) uses [client]; unary calls use a separate recycling client because Curl cannot abort a silent
+    // transfer on coroutine cancellation (see UnaryKtorClient).
+    private val ownedClient = OwnedKtorClient()
+    private val unaryClient = UnaryKtorClient()
+    private val client: io.ktor.client.HttpClient get() = ownedClient.client
+    private val releaser = CoroutineScope(Dispatchers.Default)
+
+    actual fun close() {
+        lifecycle.close()
+        releaser.launch { lifecycle.awaitDrained(); ownedClient.close(); unaryClient.close() }
+    }
+    actual suspend fun closeAndJoin() {
+        lifecycle.closeAndJoin()
+        ownedClient.close()
+        unaryClient.close()
+    }
 
     actual override suspend fun unaryCall(
         method: RpcMethodSpecifier,
         headers: Map<String, String>,
         request: ByteArray
     ): RpcResponse = lifecycle.call {
-        throw RpcResponseException(method.toPath(""), "POST", Codes.UNIMPLEMENTED, "Built-in RPC transport is not supported on Linux and Windows; supply a custom RpcClient")
+        checkedRpcMessage(request)
+        val base = rpcHttpBaseUrl(serverPath)
+        val url = if (useApiGateway) method.toApiGatewayPath(base) else method.toPath(base)
+        unaryClient.withClient { it.performRequest(url, "POST", request, mapOf("Content-Type" to "application/proto") + headers, callTimeoutMillis) }
     }
 
     actual override suspend fun serverStreamingCall(method: RpcMethodSpecifier, block: suspend RpcServerStream.() -> Unit, readyCallback: () -> Unit) =
