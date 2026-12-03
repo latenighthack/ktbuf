@@ -3,6 +3,8 @@ import base64
 import hashlib
 import select
 import socket
+import ssl
+import sys
 import struct
 import threading
 import time
@@ -173,7 +175,23 @@ class Peer(BaseHTTPRequestHandler):
         finally:
             with lock: cancelled.add(identifier)
 
-server = ThreadingHTTPServer(("127.0.0.1", 0), Peer)
+class TlsServer(ThreadingHTTPServer):
+    """Optional TLS (`--tls cert.pem key.pem`): HTTPS and WSS from the same handler. The handshake runs lazily in the
+    handler thread so a client that rejects the certificate never blocks the accept loop."""
+    context = None
+    def get_request(self):
+        sock, address = super().get_request()
+        return self.context.wrap_socket(sock, server_side=True, do_handshake_on_connect=False), address
+    def handle_error(self, request, client_address): pass
+
+if len(sys.argv) == 4 and sys.argv[1] == "--tls":
+    server = TlsServer(("127.0.0.1", 0), Peer)
+    server.context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    server.context.load_cert_chain(sys.argv[2], sys.argv[3])
+    scheme = "https"
+else:
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Peer)
+    scheme = "http"
 server.daemon_threads = True
-print(f"http://127.0.0.1:{server.server_port}", flush=True)
+print(f"{scheme}://127.0.0.1:{server.server_port}", flush=True)
 server.serve_forever()
