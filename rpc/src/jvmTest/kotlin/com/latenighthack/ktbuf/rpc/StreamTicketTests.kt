@@ -8,6 +8,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.concurrent.thread
 import kotlin.test.*
 
+/** Request-line shape against a raw socket recorder; the behavioural ticket cases live in the shared peer suite. */
 class StreamTicketTests {
     /** Records each request line; rejects WebSocket upgrades with 403 and answers other requests with an empty 200. */
     private class Recorder : AutoCloseable {
@@ -35,33 +36,8 @@ class StreamTicketTests {
         override fun close() { listener.close() }
     }
 
-    private class Counter : StreamTicketProvider {
-        var calls = 0
-        override suspend fun ticket(method: RpcMethodSpecifier): String? = "t${++calls}"
-    }
-
     private suspend fun stream(client: HttpRpcClient, method: RpcMethodSpecifier) =
         assertFailsWith<RpcResponseException> { withTimeout(5000) { client.serverStreamingCall(method, { receive() }, {}) } }
-
-    @Test fun everyHandshakeGetsAFreshTicketAndUnaryCallsGetNone() = runBlocking<Unit> {
-        Recorder().use { peer ->
-            val provider = Counter()
-            val client = HttpRpcClient(peer.host, false, provider)
-            val method = RpcMethodSpecifier("p", "S", "M", mapOf("id" to "a b"))
-            client.unaryCall(method, emptyMap(), byteArrayOf())
-            assertEquals(0, provider.calls)
-            val first = stream(client, method)
-            val second = stream(client, method)
-            assertEquals(2, provider.calls)
-            val streamLines = peer.requestLines.filter { it.startsWith("GET") }
-            assertEquals(listOf("/api/p.S/M?id=a%20b&ktbuf-ticket=t1", "/api/p.S/M?id=a%20b&ktbuf-ticket=t2"), streamLines.map { it.split(' ')[1] })
-            assertTrue(peer.requestLines.single { it.startsWith("POST") }.let { "ktbuf-ticket" !in it })
-            for (failure in listOf(first, second)) {
-                assertFalse("ktbuf-ticket" in failure.path, failure.path)
-                assertFalse("t1" in failure.message.orEmpty() || "t2" in failure.message.orEmpty() || "ktbuf-ticket" in failure.toString(), failure.toString())
-            }
-        }
-    }
 
     @Test fun ticketUsesQuestionMarkWithoutQueryAndCustomParameter() = runBlocking<Unit> {
         Recorder().use { peer ->
@@ -76,21 +52,5 @@ class StreamTicketTests {
             stream(HttpRpcClient(peer.host, false, StreamTicketProvider { null }), RpcMethodSpecifier("p", "S", "M"))
             assertEquals("/api/p.S/M", peer.requestLines.single().split(' ')[1])
         }
-    }
-
-    @Test fun conflictingAdditionalParameterIsInvalidArgumentAndConsumesNoTicket() = runBlocking<Unit> {
-        val provider = Counter()
-        val client = HttpRpcClient("127.0.0.1:1", false, provider)
-        val failure = assertFailsWith<RpcResponseException> {
-            client.serverStreamingCall(RpcMethodSpecifier("p", "S", "M", mapOf("ktbuf-ticket" to "mine")), { receive() }, {})
-        }
-        assertEquals(Codes.INVALID_ARGUMENT, failure.code)
-        assertEquals(0, provider.calls)
-    }
-
-    @Test fun providerFailureFailsTheCallWithThatException() = runBlocking<Unit> {
-        val client = HttpRpcClient("127.0.0.1:1", false, StreamTicketProvider { throw IllegalStateException("no ticket") })
-        val failure = assertFailsWith<IllegalStateException> { client.serverStreamingCall(RpcMethodSpecifier("p", "S", "M"), { receive() }, {}) }
-        assertEquals("no ticket", failure.message)
     }
 }
