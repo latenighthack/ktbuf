@@ -7,6 +7,7 @@ import org.gradle.api.services.BuildServiceParameters
 import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.FileCollection
+import org.gradle.api.provider.ListProperty
 import org.gradle.api.provider.Property
 import org.gradle.api.tasks.SourceSetContainer
 import java.util.concurrent.TimeUnit
@@ -18,12 +19,13 @@ plugins {
 }
 
 abstract class TransportPeerService : BuildService<TransportPeerService.Parameters>, AutoCloseable {
-    interface Parameters : BuildServiceParameters { val script: RegularFileProperty }
+    interface Parameters : BuildServiceParameters { val script: RegularFileProperty; val args: ListProperty<String> }
     private var process: Process? = null
     private var address: String? = null
     @Synchronized fun url(): String {
         if (address == null) {
-            val child = ProcessBuilder("python3", "-u", parameters.script.get().asFile.absolutePath).redirectError(ProcessBuilder.Redirect.INHERIT).start()
+            val python = if (System.getProperty("os.name").startsWith("Windows")) "python" else "python3"
+            val child = ProcessBuilder(listOf(python, "-u", parameters.script.get().asFile.absolutePath) + parameters.args.get()).redirectError(ProcessBuilder.Redirect.INHERIT).start()
             process = child
             address = checkNotNull(child.inputStream.bufferedReader().readLine()) { "Transport fixture failed to start" }
         }
@@ -59,13 +61,42 @@ val strictServer = gradle.sharedServices.registerIfAbsent("ktbufStrictServer", S
     parameters.classpath.from(strictServerClasspath)
     parameters.javaHome.set(System.getProperty("java.home"))
 }
+val peerScript = layout.projectDirectory.file("src/testFixtures/transport_peer.py")
 val transportPeer = gradle.sharedServices.registerIfAbsent("ktbufTransportPeer", TransportPeerService::class) {
-    parameters.script.set(layout.projectDirectory.file("src/testFixtures/transport_peer.py"))
+    parameters.script.set(peerScript)
+}
+// HTTPS/WSS peers for the desktop native targets: the trusted one is signed by a throwaway CA that the CI step (or
+// scripts/run-desktop-native-tests.sh) installs into the system trust store; the untrusted one is self-signed.
+val testTlsDir = layout.buildDirectory.dir("test-tls")
+val generateTestTls by tasks.registering(Exec::class) {
+    val script = rootProject.layout.projectDirectory.file("scripts/gen-test-tls.sh")
+    inputs.file(script)
+    outputs.dir(testTlsDir)
+    doFirst { testTlsDir.get().asFile.deleteRecursively() }
+    commandLine("bash", script.asFile.absolutePath, testTlsDir.get().asFile.absolutePath)
+}
+val tlsPeer = gradle.sharedServices.registerIfAbsent("ktbufTlsPeer", TransportPeerService::class) {
+    parameters.script.set(peerScript)
+    parameters.args.set(listOf("--tls", testTlsDir.get().file("server.pem").asFile.absolutePath, testTlsDir.get().file("server.key").asFile.absolutePath))
+}
+val untrustedTlsPeer = gradle.sharedServices.registerIfAbsent("ktbufUntrustedTlsPeer", TransportPeerService::class) {
+    parameters.script.set(peerScript)
+    parameters.args.set(listOf("--tls", testTlsDir.get().file("untrusted.pem").asFile.absolutePath, testTlsDir.get().file("untrusted.key").asFile.absolutePath))
+}
+fun Task.recordPeerUrl(url: String) {
+    rootProject.layout.buildDirectory.file("transport-peer-url.txt").get().asFile.apply { parentFile.mkdirs(); writeText(url) }
+}
+// The shared commonTest peer suites (src/commonTest/.../peer) run on every test task, so every test task gets the peer.
+tasks.withType<Test>().configureEach {
+    usesService(transportPeer)
+    inputs.file(peerScript)
+    outputs.upToDateWhen { false }
+    doFirst { environment("KTBUF_PEER_URL", transportPeer.get().url()) }
 }
 tasks.withType<KotlinJsTest>().configureEach {
     usesService(transportPeer)
     usesService(strictServer)
-    inputs.file(layout.projectDirectory.file("src/testFixtures/transport_peer.py"))
+    inputs.file(peerScript)
     inputs.files(strictServerClasspath)
     outputs.upToDateWhen { false }
     doFirst {
@@ -74,19 +105,29 @@ tasks.withType<KotlinJsTest>().configureEach {
         val serverUrl = strictServer.get().url()
         environment("KTBUF_SERVER_URL", serverUrl)
         rootProject.layout.buildDirectory.file("strict-server-url.txt").get().asFile.apply { parentFile.mkdirs(); writeText(serverUrl) }
-        rootProject.layout.buildDirectory.file("transport-peer-url.txt").get().asFile.apply { parentFile.mkdirs(); writeText(url) }
+        recordPeerUrl(url)
     }
 }
 tasks.withType<KotlinNativeTest>().configureEach {
-    if (name.startsWith("macos") || name.startsWith("linux") || name.startsWith("mingw")) {
-        usesService(transportPeer)
-        inputs.file(layout.projectDirectory.file("src/testFixtures/transport_peer.py"))
-        outputs.upToDateWhen { false }
-        doFirst {
-            val url = transportPeer.get().url()
-            environment("KTBUF_PEER_URL", url)
-            rootProject.layout.buildDirectory.file("transport-peer-url.txt").get().asFile.apply { parentFile.mkdirs(); writeText(url) }
+    usesService(transportPeer)
+    inputs.file(peerScript)
+    outputs.upToDateWhen { false }
+    val desktop = name.startsWith("linux") || name.startsWith("mingw")
+    if (desktop) {
+        dependsOn(generateTestTls)
+        usesService(tlsPeer)
+        usesService(untrustedTlsPeer)
+    }
+    doFirst {
+        val url = transportPeer.get().url()
+        environment("KTBUF_PEER_URL", url)
+        // `xcrun simctl spawn` forwards only SIMCTL_CHILD_-prefixed variables to the simulated process.
+        environment("SIMCTL_CHILD_KTBUF_PEER_URL", url)
+        if (desktop) {
+            environment("KTBUF_TLS_PEER_URL", tlsPeer.get().url())
+            environment("KTBUF_TLS_UNTRUSTED_PEER_URL", untrustedTlsPeer.get().url())
         }
+        recordPeerUrl(url)
     }
 }
 
