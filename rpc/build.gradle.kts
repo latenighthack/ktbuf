@@ -73,7 +73,12 @@ val generateTestTls by tasks.registering(Exec::class) {
     inputs.file(script)
     outputs.dir(testTlsDir)
     doFirst { testTlsDir.get().asFile.deleteRecursively() }
-    commandLine("bash", script.asFile.absolutePath, testTlsDir.get().asFile.absolutePath)
+    // On Windows a bare "bash" resolves to System32's WSL launcher; use Git for Windows' bash (override with KTBUF_BASH).
+    val bash = System.getenv("KTBUF_BASH")
+        ?: listOf("C:\\Program Files\\Git\\bin\\bash.exe", "C:\\Program Files\\Git\\usr\\bin\\bash.exe")
+            .firstOrNull { System.getProperty("os.name").startsWith("Windows") && File(it).exists() }
+        ?: "bash"
+    commandLine(bash, script.asFile.absolutePath.replace('\\', '/'), testTlsDir.get().asFile.absolutePath.replace('\\', '/'))
 }
 val tlsPeer = gradle.sharedServices.registerIfAbsent("ktbufTlsPeer", TransportPeerService::class) {
     parameters.script.set(peerScript)
