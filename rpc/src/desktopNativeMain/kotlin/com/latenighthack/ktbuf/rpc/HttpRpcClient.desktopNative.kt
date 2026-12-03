@@ -31,7 +31,7 @@ public actual class HttpRpcClient actual constructor(private val serverPath: Str
 
     // One Ktor client per HttpRpcClient (WebSockets installed for streaming). It is closed only after the lifecycle
     // is closed and every in-flight call has finished, so a running call never loses its engine.
-    // Streaming (T04) uses [client]; unary calls use a separate recycling client because Curl cannot abort a silent
+    // Streaming uses [client]; unary calls use a separate recycling client because Curl cannot abort a silent
     // transfer on coroutine cancellation (see UnaryKtorClient).
     private val ownedClient = OwnedKtorClient()
     private val unaryClient = UnaryKtorClient()
@@ -68,7 +68,7 @@ public actual class HttpRpcClient actual constructor(private val serverPath: Str
         block: suspend RpcServerStream.() -> Unit,
         readyCallback: () -> Unit
     ) : Unit = lifecycle.call {
-        throw RpcResponseException(method.toPath(""), "WS", Codes.UNIMPLEMENTED, "Built-in RPC transport is not supported on Linux and Windows; supply a custom RpcClient")
+        desktopServerStreamingCall(client, serverPath, useApiGateway, streamTicketProvider, streamTicketParameter, method, headers, block, readyCallback)
     }
 
 }
