@@ -94,10 +94,17 @@ abstract class GenerateKotlinProtos extends DefaultTask {
 def pins = new Properties()
 rootProject.file('gradle/protobuf-tools.properties').withInputStream { pins.load(it) }
 def tool = { String name, String property ->
+    // Search PATH from the JVM rather than running `which`: under Git Bash on Windows `which` prints MSYS paths
+    // (/c/...) without the .exe suffix, which Java cannot open.
+    def windows = System.getProperty('os.name').startsWith('Windows')
+    def suffixes = windows ? ['.exe', '.cmd', '.bat', ''] : ['']
     providers.gradleProperty(property).map { file(it).canonicalFile }.orElse(
-        providers.exec { commandLine('which', name); ignoreExitValue = true }.standardOutput.asText.map {
-            if (!it.trim()) throw new GradleException("Missing ${name}; see gradle/protobuf-tools.properties and README.md")
-            file(it.trim()).canonicalFile
+        providers.environmentVariable('PATH').orElse('').map { String path ->
+            def found = path.split(java.io.File.pathSeparator).findAll { it }.collectMany { String dir ->
+                suffixes.collect { new java.io.File(dir, name + it) }
+            }.find { it.isFile() && it.canExecute() }
+            if (found == null) throw new GradleException("Missing ${name}; see gradle/protobuf-tools.properties and README.md")
+            found.canonicalFile
         }
     )
 }
