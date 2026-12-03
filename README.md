@@ -2,7 +2,7 @@
 
 KtBuf is a Kotlin Multiplatform protocol-buffers toolkit. It provides:
 
-- **A protobuf wire-format runtime** (`ktbuf-library`) that runs on JVM, Android, iOS/macOS, JavaScript and Linux.
+- **A protobuf wire-format runtime** (`ktbuf-library`) that runs on JVM, Android, iOS/macOS, JavaScript, Linux and Windows.
 - **Generated, idiomatic Kotlin types** from `.proto` files via the [`protoc-gen-kt`](https://github.com/latenighthack/protoc-gen-kt) plugin: immutable data classes, builders, sealed-class enums and oneofs, and typed service stubs.
 - **An RPC client** (`ktbuf-rpc`) that sends unary calls over HTTP and streaming calls over WebSockets on every supported platform.
 - **A Ktor-based RPC server** (`ktbuf-server`) that serves generated services on the backend.
@@ -55,8 +55,8 @@ All artifacts are published to Maven Central under the group `com.latenighthack.
 kotlin {
     sourceSets {
         commonMain.dependencies {
-            implementation("com.latenighthack.ktbuf:ktbuf-library:1.2.0")
-            implementation("com.latenighthack.ktbuf:ktbuf-rpc:1.2.0")
+            implementation("com.latenighthack.ktbuf:ktbuf-library:1.3.0")
+            implementation("com.latenighthack.ktbuf:ktbuf-rpc:1.3.0")
         }
     }
 }
@@ -65,10 +65,10 @@ kotlin {
 ```kotlin
 // build.gradle.kts (JVM backend)
 dependencies {
-    implementation("com.latenighthack.ktbuf:ktbuf-library:1.2.0")
-    implementation("com.latenighthack.ktbuf:ktbuf-server:1.2.0")
-    testImplementation("com.latenighthack.ktbuf:ktbuf-test:1.2.0")
-    testImplementation("com.latenighthack.ktbuf:ktbuf-rpc:1.2.0")
+    implementation("com.latenighthack.ktbuf:ktbuf-library:1.3.0")
+    implementation("com.latenighthack.ktbuf:ktbuf-server:1.3.0")
+    testImplementation("com.latenighthack.ktbuf:ktbuf-test:1.3.0")
+    testImplementation("com.latenighthack.ktbuf:ktbuf-rpc:1.3.0")
 }
 ```
 
@@ -79,7 +79,7 @@ Built with Kotlin 2.3.10, kotlinx-coroutines 1.9.0, OkHttp 4.12.0 and Ktor 3.0.2
 ## Platform support
 
 All multiplatform modules target `jvm`, `androidTarget`, `js` (browser and Node), `iosX64`, `iosArm64`,
-`iosSimulatorArm64`, `macosX64`, `macosArm64` and `linuxX64`.
+`iosSimulatorArm64`, `macosX64`, `macosArm64`, `linuxX64`, `linuxArm64` and `mingwX64` (Windows).
 
 | Platform | Unary calls / raw HTTP | Streaming calls |
 | --- | --- | --- |
@@ -88,12 +88,20 @@ All multiplatform modules target `jvm`, `androidTarget`, `js` (browser and Node)
 | iOS / macOS | `NSURLSession.sharedSession` | `NSURLSessionWebSocketTask`, one session per call |
 | JS (browser) | `XMLHttpRequest` | Browser `WebSocket`. **Custom handshake headers are not possible** and fail with `UNIMPLEMENTED`; use a [connection ticket](#connection-tickets) instead. Details of a rejected handshake are not readable. |
 | JS (Node) | `fetch` + `AbortController` | npm [`ws`](https://www.npmjs.com/package/ws) |
-| Linux | Fails with `UNIMPLEMENTED` | Fails with `UNIMPLEMENTED` |
+| Linux (x64, arm64) | Ktor Curl engine (statically linked libcurl and OpenSSL) | Ktor WebSockets on the Curl engine |
+| Windows (x64) | Ktor WinHttp engine | Ktor WebSockets on the WinHttp engine |
 
-The protobuf runtime, generated messages and `ktbuf-patch` work fully on Linux. Only the built-in transports are missing
-there: HTTP, unary RPC and streaming RPC calls fail immediately with `RpcResponseException` and `Codes.UNIMPLEMENTED`, and
-unsupported streaming calls never invoke their block or readiness callback. Supply your own `HttpClient` or `RpcClient`
-for networking on Linux (see [Custom transports](#custom-transports)).
+The Linux and Windows transports use Ktor internally. No Ktor types appear in the public API (`HttpRpcClient`,
+`PlatformHttpClient`) and apps do not configure Ktor.
+
+**Linux certificates and proxies.** Server certificates are verified against the system trust store. The CA bundle is
+located by probing, in order: `SSL_CERT_FILE` / `SSL_CERT_DIR`, then `/etc/ssl/certs/ca-certificates.crt`,
+`/etc/pki/tls/certs/ca-bundle.crt`, `/etc/ssl/ca-bundle.pem` and `/etc/ssl/cert.pem`, plus the `/etc/ssl/certs` directory.
+Proxies are configured through curl's environment variables: `https_proxy` / `HTTPS_PROXY`, `http_proxy` (lowercase
+only), `ALL_PROXY` and `no_proxy` / `NO_PROXY`.
+
+**Windows certificates and proxies.** Certificates are verified against the Windows certificate store and requests use
+the system proxy (WinHTTP settings). No configuration is needed.
 
 ---
 
@@ -160,7 +168,7 @@ kotlin {
         val commonMain by getting {
             // Wiring the task provider makes every compile task depend on code generation.
             kotlin.srcDir(generateProtoKotlin)
-            dependencies { api("com.latenighthack.ktbuf:ktbuf-library:1.2.0") }
+            dependencies { api("com.latenighthack.ktbuf:ktbuf-library:1.3.0") }
         }
     }
 }
@@ -758,7 +766,7 @@ interface RpcServerStream {
 }
 ```
 
-Generated stubs accept any `RpcClient`. Implement it to add a new platform (such as Linux), route calls in process, or
+Generated stubs accept any `RpcClient`. Implement it to add a new platform (such as a platform that needs a different network stack), route calls in process, or
 put a different transport underneath. `conformance/src/commonTest/.../FakeRpcClient.kt` is a complete in-memory example.
 
 ---
@@ -1303,8 +1311,14 @@ Code generation needs the pinned `protoc` and `protoc-gen-kt` on `PATH` (see [Co
 ./gradlew :validate:jvmTest               # ktbuf-validate runtime
 ./gradlew :rpc:jsBrowserTest jsNodeTest   # JavaScript
 ./gradlew linuxX64Test macosArm64Test iosSimulatorArm64Test
+./gradlew linuxArm64Test mingwX64Test   # run on a Linux arm64 / Windows host respectively
 ./gradlew :android-consumer:assembleDebug
 ```
+
+Linux native test binaries can be run from macOS in a Linux container with
+`scripts/run-desktop-native-tests.sh <module> <linuxX64|linuxArm64>`; it starts the transport peer and installs a
+throwaway test CA inside the container. On Linux and Windows hosts the HTTPS/WSS tests need that CA (generated by
+`./gradlew :rpc:generateTestTls` into `rpc/build/test-tls/ca.pem`) to be in the system trust store, as the CI workflow does.
 
 ### Generator development
 
@@ -1339,9 +1353,9 @@ uses the `com.vanniktech.maven.publish` plugin against the Maven Central portal.
    generator pin changed, push the protoc-gen-kt commit (and tag it) first, and update `protocGenKtTag` if tagged. The **Runtime and generated consumers** workflow
    (`.github/workflows/gradle.yml`) runs on every push and pull request. It:
    - checks that CI and release still include every required test target (`scripts/test-validation-gates.py`);
-   - runs the runtime, patch and transport tests on JVM, Android, JS, Linux, macOS and iOS;
+   - runs the runtime, patch and transport tests on JVM, Android, JS, Linux (x64 and arm64), Windows, macOS and iOS;
    - runs the generator regression (`scripts/validate-generator.sh`) and the code-generation cache regression.
-2. Push a tag `v<version>` (e.g. `v1.2.0`). `.github/workflows/release.yml`:
+2. Push a tag `v<version>` (e.g. `v1.3.0`). `.github/workflows/release.yml`:
    - reruns the full validation workflow;
    - checks that the tag matches the project version;
    - publishes `ktbuf-library`, `ktbuf-validate`, `ktbuf-rpc`, `ktbuf-patch`, `ktbuf-server` and `ktbuf-test` with

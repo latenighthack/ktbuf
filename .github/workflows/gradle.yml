@@ -39,6 +39,13 @@ jobs:
           os: ubuntu-latest
         - target: :library:linuxX64Test :validate:linuxX64Test :conformance:linuxX64Test :patch:linuxX64Test :rpc:linuxX64Test
           os: ubuntu-latest
+          tls: linux
+        - target: :library:linuxArm64Test :validate:linuxArm64Test :conformance:linuxArm64Test :patch:linuxArm64Test :rpc:linuxArm64Test
+          os: ubuntu-24.04-arm
+          tls: linux
+        - target: :library:mingwX64Test :validate:mingwX64Test :conformance:mingwX64Test :patch:mingwX64Test :rpc:mingwX64Test
+          os: windows-latest
+          tls: windows
         - target: :library:macosArm64Test :validate:macosArm64Test :conformance:macosArm64Test :patch:macosArm64Test :rpc:macosArm64Test
           os: macos-latest
         - target: :library:macosX64Test :validate:macosX64Test :conformance:macosX64Test :patch:macosX64Test :rpc:macosX64Test
@@ -52,8 +59,14 @@ jobs:
         - target: :server:test
           os: ubuntu-latest
     runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
     steps:
     - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
     - uses: actions/setup-java@v4
       with:
         distribution: temurin
@@ -76,6 +89,18 @@ jobs:
         go install latenighthack.com/protoc-gen-kt@${{ steps.tools.outputs.protocGenKt }}
         echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
     - uses: gradle/actions/setup-gradle@v4
+    - name: Generate test PKI
+      if: matrix.tls
+      run: ./gradlew :rpc:generateTestTls --console=plain --stacktrace
+    - name: Trust test CA (Linux)
+      if: matrix.tls == 'linux'
+      run: |-
+        sudo cp rpc/build/test-tls/ca.pem /usr/local/share/ca-certificates/ktbuf-test.crt
+        sudo update-ca-certificates
+    - name: Trust test CA (Windows)
+      if: matrix.tls == 'windows'
+      shell: pwsh
+      run: Import-Certificate -FilePath rpc\build\test-tls\ca.pem -CertStoreLocation Cert:\LocalMachine\Root
     - name: Run platform regressions
       run: ./gradlew ${{ matrix.target }} --console=plain --stacktrace
     - name: Upload test evidence
