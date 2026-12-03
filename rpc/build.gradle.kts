@@ -78,7 +78,7 @@ tasks.withType<KotlinJsTest>().configureEach {
     }
 }
 tasks.withType<KotlinNativeTest>().configureEach {
-    if (name.startsWith("macos")) {
+    if (name.startsWith("macos") || name.startsWith("linux") || name.startsWith("mingw")) {
         usesService(transportPeer)
         inputs.file(layout.projectDirectory.file("src/testFixtures/transport_peer.py"))
         outputs.upToDateWhen { false }
@@ -144,6 +144,28 @@ kotlin {
                 // Patched 4.x preserves the declared Android compile-SDK floor.
                 api(libs.okhttp3.okhttp)
                 api(libs.okio)
+            }
+        }
+
+        val desktopNativeMain by getting {
+            dependencies {
+                implementation(libs.ktor.client.core)
+                implementation(libs.ktor.client.websockets)
+            }
+        }
+        val linuxMain by getting {
+            dependsOn(desktopNativeMain)
+            dependencies { implementation(libs.ktor.client.curl) }
+        }
+        val mingwMain by getting {
+            dependsOn(desktopNativeMain)
+            dependencies { implementation(libs.ktor.client.winhttp) }
+        }
+
+        val desktopNativeTest by getting {
+            dependencies {
+                implementation(libs.ktor.client.core)
+                implementation(libs.ktor.client.websockets)
             }
         }
 
