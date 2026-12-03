@@ -124,6 +124,34 @@ cancellation, not per call. A connect or socket timeout reported by Ktor and `Ht
 it also runs on Windows with WinHttp; WinHttp itself is not known to need it and this was not exercised on a Windows host
 (it is only link-checked locally). `HttpRpcClient` behaves as before.
 
+**Linux OpenSSL notes (Fedora/RHEL, shared libraries).** The Linux transport links its own copy of OpenSSL statically
+(inside Ktor's libcurl); no system libssl or libcurl is needed.
+
+- *Fedora/RHEL `openssl.cnf`.* Fedora's `/etc/pki/tls/openssl.cnf` sets `config_diagnostics = 1` and uses the Red Hat-only
+  option `rh-allow-sha1-signatures`, which the upstream OpenSSL inside the app rejects. The first TLS context created on a
+  fresh thread then fails (`SSL_CTX_new` returns NULL and curl reports `CURLE_OUT_OF_MEMORY`), so without a workaround the
+  first HTTPS/WSS connection of a process fails with `UNAVAILABLE`. ktbuf absorbs this one-off failure by creating and
+  freeing one throwaway TLS context (up to three attempts) before the first Curl engine is created. The priming calls the
+  statically linked OpenSSL directly, so it cannot reach a system libssl, and ktbuf never modifies the environment. Residual
+  cases: an application that creates its own HTTPS client in another thread through a different OpenSSL, or a host where
+  the config error is not one-off, can still see failures. The remedy is for the application to set `OPENSSL_CONF` to a
+  sanitised configuration (for example an empty file) before the first connection; ktbuf honours it like any OpenSSL user.
+- *Linking ktbuf into a shared library (for example a plugin of a Qt application).* A Kotlin/Native `sharedLib` that includes
+  the Linux transport exports every symbol of the statically linked OpenSSL and libcurl by default: about 11,000 dynamic
+  symbols, of which roughly 4,000 are `SSL_*`/`EVP_*`/`BIO_*`/... and `curl_*` names (measured on linuxX64). If the host
+  process has loaded the system `libssl.so.3` (as Qt does) these names interpose each other. Link the library with
+  `-Wl,--exclude-libs,ALL`, which hides the symbols of every static archive and leaves only the `@CName` exports (8 dynamic
+  symbols in the check library, none of them OpenSSL or curl):
+
+  ```kotlin
+  kotlin.linuxX64().binaries.sharedLib { linkerOpts("-Wl,--exclude-libs,ALL") }   // and linuxArm64()
+  ```
+
+  ktbuf cannot set this itself because the final link belongs to the consuming project. `desktop-shared-check/` and
+  `scripts/check-desktop-shared-library.sh <linuxX64|linuxArm64> [image]` build such a library, verify the exported symbols
+  and load it from a C host that already loaded and used the system `libssl.so.3`, then run a plain `ws://` stream, an
+  HTTPS unary call and a WSS stream (verified on Ubuntu 24.04 and Fedora 41).
+
 **Windows certificates and proxies.** Certificates are verified against the Windows certificate store and requests use
 the system proxy (WinHTTP settings). No configuration is needed.
 
