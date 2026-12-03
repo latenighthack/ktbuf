@@ -16,10 +16,19 @@ for module in runtime_modules:
     # Every runtime module is tested on JVM, Android, Node and the desktop/Apple native targets.
     required |= {f':{module}:{task}' for task in (
         'jvmTest', 'testDebugUnitTest', 'testReleaseUnitTest', 'jsNodeTest', 'macosArm64Test',
-        'linuxX64Test', 'linuxArm64Test', 'mingwX64Test')}
+        'linuxX64Test', 'mingwX64Test')}
 targets = ' '.join(item['target'] for item in ci['jobs']['build']['strategy']['matrix']['include'])
 missing = sorted(task for task in required if task not in targets.split())
 assert not missing, f'CI omits regression targets: {missing}'
+# Kotlin/Native cannot build on Linux arm64 hosts: link the arm64 executables on x64, run them on an arm64 runner.
+arm_build, arm_test = ci['jobs']['linux-arm64-build'], ci['jobs']['linux-arm64-test']
+assert arm_build['runs-on'] == 'ubuntu-latest', 'linuxArm64 binaries must be built on an x64 host'
+arm_link = str(arm_build['steps'])
+missing = [m for m in runtime_modules if f':{m}:linkDebugTestLinuxArm64' not in arm_link]
+assert not missing, f'linuxArm64 test binaries are not built for: {missing}'
+assert 'upload-artifact' in arm_link, 'linuxArm64 test binaries are not uploaded'
+assert 'arm' in arm_test['runs-on'] and arm_test['needs'] == 'linux-arm64-build', 'linuxArm64 tests must run on an arm64 runner after the build'
+assert 'download-artifact' in str(arm_test['steps']) and 'run-native-test-binaries.sh' in str(arm_test['steps']), 'arm64 job must run the downloaded binaries'
 assert 'generator' in ci['jobs'], 'paired generator/consumer tests are absent'
 steps = str(ci['jobs']['generator'].get('steps', []))
 assert 'validate-generator.sh' in steps, 'generator validation helper is not executed'

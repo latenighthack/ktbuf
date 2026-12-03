@@ -40,9 +40,6 @@ jobs:
         - target: :library:linuxX64Test :validate:linuxX64Test :conformance:linuxX64Test :patch:linuxX64Test :rpc:linuxX64Test
           os: ubuntu-latest
           tls: linux
-        - target: :library:linuxArm64Test :validate:linuxArm64Test :conformance:linuxArm64Test :patch:linuxArm64Test :rpc:linuxArm64Test
-          os: ubuntu-24.04-arm
-          tls: linux
         - target: :library:mingwX64Test :validate:mingwX64Test :conformance:mingwX64Test :patch:mingwX64Test :rpc:mingwX64Test
           os: windows-latest
           tls: windows
@@ -111,6 +108,72 @@ jobs:
         path: |-
           **/build/test-results/**
           **/build/reports/tests/**
+        if-no-files-found: error
+  # Kotlin/Native has no Linux arm64 host toolchain, so Gradle cannot build (or run linuxArm64Test) on an arm64 runner:
+  # build the linuxArm64 test executables on x64 and run them on a native arm64 runner.
+  linux-arm64-build:
+    needs: contracts
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - uses: actions/setup-java@v4
+      with:
+        distribution: temurin
+        java-version: '17'
+    - uses: actions/setup-go@v5
+      with:
+        go-version: 1.26.1
+    - name: Read reviewed tool versions
+      id: tools
+      run: |-
+        while IFS='=' read -r key value; do
+          case "$key" in protoc|protocGenKt) echo "$key=$value" >> "$GITHUB_OUTPUT" ;; esac
+        done < gradle/protobuf-tools.properties
+    - uses: arduino/setup-protoc@v3
+      with:
+        version: ${{ steps.tools.outputs.protoc }}
+        repo-token: ${{ secrets.GITHUB_TOKEN }}
+    - name: Install reviewed generator
+      run: |-
+        go install latenighthack.com/protoc-gen-kt@${{ steps.tools.outputs.protocGenKt }}
+        echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+    - uses: gradle/actions/setup-gradle@v4
+    - name: Link linuxArm64 test executables
+      run: ./gradlew :library:linkDebugTestLinuxArm64 :validate:linkDebugTestLinuxArm64 :conformance:linkDebugTestLinuxArm64 :patch:linkDebugTestLinuxArm64 :rpc:linkDebugTestLinuxArm64 --console=plain --stacktrace
+    - uses: actions/upload-artifact@v4
+      with:
+        name: linux-arm64-test-binaries
+        path: '*/build/bin/linuxArm64/debugTest/test.kexe'
+        if-no-files-found: error
+  linux-arm64-test:
+    needs: linux-arm64-build
+    runs-on: ubuntu-24.04-arm
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - uses: actions/download-artifact@v4
+      with:
+        name: linux-arm64-test-binaries
+    - name: Run linuxArm64 tests against the transport peers
+      run: |-
+        chmod +x */build/bin/linuxArm64/debugTest/test.kexe
+        scripts/run-native-test-binaries.sh */build/bin/linuxArm64/debugTest/test.kexe
+      env:
+        RESULTS_DIR: native-test-results
+    - name: Upload test evidence
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: tests-linux-arm64
+        path: native-test-results/
         if-no-files-found: error
   generator:
     needs: contracts
