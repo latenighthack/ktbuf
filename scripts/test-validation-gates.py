@@ -7,13 +7,16 @@ import yaml
 root = Path(__file__).resolve().parents[1]
 ci = yaml.safe_load((root / '.github/workflows/gradle.yml').read_text())
 release = yaml.safe_load((root / '.github/workflows/release.yml').read_text())
+runtime_modules = ['library', 'validate', 'rpc', 'patch', 'conformance']
 required = {
     ':android-consumer:assembleDebug', ':android-consumer:assembleRelease',
-    ':rpc:jvmTest', ':rpc:testDebugUnitTest', ':rpc:testReleaseUnitTest',
-    ':rpc:jsNodeTest', ':rpc:jsBrowserTest', ':rpc:macosArm64Test', ':rpc:linuxX64Test',
-    ':patch:jvmTest', ':patch:testDebugUnitTest', ':patch:jsNodeTest', ':patch:macosArm64Test',
-    ':conformance:jvmTest', ':conformance:jsNodeTest', ':conformance:macosArm64Test', ':server:test'
+    ':rpc:jsBrowserTest', ':server:test',
 }
+for module in runtime_modules:
+    # Every runtime module is tested on JVM, Android, Node and the desktop/Apple native targets.
+    required |= {f':{module}:{task}' for task in (
+        'jvmTest', 'testDebugUnitTest', 'testReleaseUnitTest', 'jsNodeTest', 'macosArm64Test',
+        'linuxX64Test', 'linuxArm64Test', 'mingwX64Test')}
 targets = ' '.join(item['target'] for item in ci['jobs']['build']['strategy']['matrix']['include'])
 missing = sorted(task for task in required if task not in targets.split())
 assert not missing, f'CI omits regression targets: {missing}'
