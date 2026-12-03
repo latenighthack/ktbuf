@@ -1,0 +1,222 @@
+package com.latenighthack.ktbuf.rpc
+
+import com.latenighthack.ktbuf.ProtobufLimits
+import com.latenighthack.ktbuf.net.*
+import com.latenighthack.ktbuf.proto.*
+import io.ktor.client.HttpClient
+import io.ktor.client.plugins.websocket.DefaultClientWebSocketSession
+import io.ktor.client.call.body
+import io.ktor.client.request.header
+import io.ktor.client.request.prepareRequest
+import io.ktor.client.statement.HttpResponse
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.HttpHeaders
+import io.ktor.websocket.CloseReason
+import io.ktor.websocket.Frame
+import io.ktor.websocket.readText
+import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.ClosedSendChannelException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+private const val OUTBOUND_FRAGMENT_BYTES = 1024 * 1024
+
+/**
+ * WebSocket streaming call for the desktop native targets, mirroring the Apple implementation. [client] must have the
+ * Ktor WebSockets plugin installed and is owned by the caller. No Ktor type is exposed by the public API.
+ */
+internal suspend fun desktopServerStreamingCall(
+    client: HttpClient,
+    serverPath: String,
+    useApiGateway: Boolean,
+    streamTicketProvider: StreamTicketProvider?,
+    streamTicketParameter: String,
+    method: RpcMethodSpecifier,
+    headers: Map<String, String>,
+    block: suspend RpcServerStream.() -> Unit,
+    readyCallback: () -> Unit,
+) {
+    require(headers.keys.none { it.equals("Sec-WebSocket-Protocol", true) }) { "RPC protocol header is reserved" }
+    val base = rpcWebSocketBaseUrl(serverPath)
+    val safeUrl = if (useApiGateway) method.toApiGatewayPath(base) else method.toPath(base)
+    // Only the handshake request carries the ticket; every error uses the ticket-free URL.
+    val target = resolveStreamTarget(method, safeUrl, streamTicketProvider, streamTicketParameter)
+    val url = target.safeUrl
+    val byteLimit = ProtobufLimits().maxMessageBytes
+
+    val statement = client.prepareRequest(target.url) {
+        headers.forEach { (name, value) -> header(name, value) }
+        header(HttpHeaders.SecWebSocketProtocol, "$RPC_STREAM_PROTOCOL, $RPC_STATUS_DETAILS_PROTOCOL")
+    }
+    // Failures raised after the handshake belong to the stream; only earlier ones are engine/handshake failures.
+    var upgraded = false
+    try {
+        statement.execute { response ->
+            if (response.status != HttpStatusCode.SwitchingProtocols) throw handshakeRejection(response, url)
+            val session = response.body<DefaultClientWebSocketSession>()
+            upgraded = true
+            runStream(session, url, target, byteLimit, block, readyCallback)
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Throwable) {
+        if (upgraded || e is RpcResponseException) throw e
+        throw handshakeFailure(e, target, url)
+    }
+}
+
+private suspend fun runStream(
+    session: DefaultClientWebSocketSession,
+    url: String,
+    target: StreamTarget,
+    byteLimit: Int,
+    block: suspend RpcServerStream.() -> Unit,
+    readyCallback: () -> Unit,
+) {
+    fun failure(code: Codes, message: String, cause: Throwable? = null) = RpcResponseException(url, "WS", code, message, cause)
+    coroutineScope {
+        val selectedProtocol = session.call.response.headers[HttpHeaders.SecWebSocketProtocol]?.trim()
+        val inbound = RpcInboundBuffer(byteLimit)
+        var statusMarker: String? = null
+        var terminal: Throwable? = null
+
+        fun stop(cause: Throwable?) {
+            if (cause != null && terminal == null) terminal = cause
+            inbound.close(cause)
+        }
+
+        /** Peer-initiated end: Ktor closes `incoming` and completes `closeReason` instead of delivering a Close frame. */
+        suspend fun closeOutcome(): Throwable? {
+            val reason: CloseReason? = try {
+                session.closeReason.await()
+            } catch (e: CancellationException) {
+                if (!currentCoroutineContext().isActive) throw e
+                null
+            } catch (e: Throwable) {
+                return failure(Codes.UNAVAILABLE, "WebSocket transport failed", sanitized(e, target))
+            }
+            val status = reason?.let { Status.fromWSCode(it.code.toInt(), it.message) }
+                ?: return failure(Codes.UNAVAILABLE, "Socket closed without a close status")
+            return if (status.code == Codes.OK) null
+            else RpcResponseException(url, "WS", status.code, status.message, null, RpcStatusDetails.decodeMarker(statusMarker, status.code))
+        }
+
+        val pump = launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                for (frame in session.incoming) {
+                    when (frame) {
+                        is Frame.Text -> {
+                            val text = frame.readText()
+                            if (statusMarker == null && RpcStatusDetails.isMarker(text)) {
+                                // One status marker may precede the error close; the next frame must be the close.
+                                statusMarker = text
+                                continue
+                            }
+                            if (statusMarker != null) throw failure(Codes.INVALID_ARGUMENT, "RPC frame after status marker")
+                            throw failure(Codes.INVALID_ARGUMENT, "Expected a binary RPC response")
+                        }
+                        is Frame.Binary -> {
+                            if (statusMarker != null) throw failure(Codes.INVALID_ARGUMENT, "RPC frame after status marker")
+                            val bytes = frame.data
+                            if (bytes.size > byteLimit) throw failure(Codes.RESOURCE_EXHAUSTED, "RPC response queue exceeds byte limit")
+                            if (!inbound.offer(bytes)) throw failure(Codes.RESOURCE_EXHAUSTED, "RPC response queue is full")
+                        }
+                        else -> {}
+                    }
+                }
+                stop(closeOutcome())
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: RpcResponseException) {
+                stop(e)
+                session.cancel()
+            } catch (e: Throwable) {
+                stop(failure(Codes.UNAVAILABLE, "WebSocket transport failed", sanitized(e, target)))
+                session.cancel()
+            }
+        }
+
+        val sending = Mutex()
+        var outboundClosed = false
+        suspend fun sendFrame(frame: Frame) {
+            try {
+                session.outgoing.send(frame)
+            } catch (e: ClosedSendChannelException) {
+                throw terminal ?: failure(Codes.UNAVAILABLE, "Socket closed")
+            }
+        }
+        /**
+         * The Curl engine stalls on a single outbound frame of roughly 5 MB or more (the connection is left silent until
+         * the peer times out), so large messages go out as RFC 6455 fragments; the peer reassembles one message.
+         */
+        suspend fun sendFragmented(bytes: ByteArray) {
+            var offset = 0
+            try {
+                while (offset < bytes.size) {
+                    val end = minOf(bytes.size, offset + OUTBOUND_FRAGMENT_BYTES)
+                    sendFrame(Frame.Binary(end == bytes.size, bytes.copyOfRange(offset, end)))
+                    offset = end
+                }
+            } catch (e: Throwable) {
+                // A half-written message would corrupt the next one; the socket cannot be reused.
+                if (offset > 0) session.cancel()
+                throw e
+            }
+        }
+        val stream = object : RpcServerStream {
+            override suspend fun receive(): ByteArray = inbound.receive()
+            override suspend fun send(bytes: ByteArray) {
+                sending.withLock {
+                    check(!outboundClosed) { "Request stream is closed" }
+                    if (bytes.size > byteLimit) throw failure(Codes.RESOURCE_EXHAUSTED, "RPC frame exceeds byte limit")
+                    if (bytes.size <= OUTBOUND_FRAGMENT_BYTES) sendFrame(Frame.Binary(true, bytes))
+                    else sendFragmented(bytes)
+                }
+            }
+            override suspend fun closeOutbound() {
+                sending.withLock {
+                    if (!outboundClosed) {
+                        if (selectedProtocol != RPC_STREAM_PROTOCOL) throw failure(Codes.UNIMPLEMENTED, "Peer does not support request half-close")
+                        sendFrame(Frame.Text(RPC_REQUESTS_END))
+                        outboundClosed = true
+                    }
+                }
+            }
+            override suspend fun closeInbound() {
+                stop(null)
+                pump.cancel()
+                session.cancel()
+            }
+        }
+        try {
+            readyCallback()
+            stream.block()
+        } finally {
+            pump.cancel()
+            inbound.close()
+            session.cancel()
+        }
+    }
+}
+
+/** Never carries Ktor's message verbatim: it can embed the handshake URL, which holds the ticket. */
+private fun sanitized(error: Throwable, target: StreamTarget): Throwable {
+    val secret = target.url.removePrefix(target.safeUrl)
+    var message = error.message.orEmpty()
+    if (secret.isNotEmpty()) message = message.replace(secret, "")
+    message = message.replace(target.url, target.safeUrl)
+    return RuntimeException("${error::class.simpleName}: $message")
+}
+
+private fun handshakeFailure(error: Throwable, target: StreamTarget, url: String): RpcResponseException {
+    if (error is RpcResponseException) return error
+    return RpcResponseException(url, "WS", Codes.UNAVAILABLE, "WebSocket transport failed", sanitized(error, target))
+}
+
+/** Non-101 handshake answer: the HTTP status and grpc-status headers map exactly as on Apple and the JVM. */
+private fun handshakeRejection(response: HttpResponse, url: String): RpcResponseException {
+    val headers = response.headers.entries().associate { (name, values) -> name to values.joinToString(",") }
+    val status = Status.fromHTTPCode(response.status.value, response.status.value.toString(), headers.rpcHeader(RPC_STATUS_HEADER))
+    return RpcResponseException(url, "WS", status.code, status.message, null,
+        RpcStatusDetails.decodeHeader(headers.rpcHeader(RPC_STATUS_DETAILS_HEADER), status.code))
+}

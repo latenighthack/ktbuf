@@ -13,6 +13,7 @@ cancelled = set()
 started = set()
 handshakes = {}
 handshake_queries = {}
+handshake_paths = {}
 lock = threading.Lock()
 PROTOCOL = "ktbuf.stream.v1"
 END = "ktbuf.requests.end"
@@ -71,6 +72,9 @@ class Peer(BaseHTTPRequestHandler):
             elif parsed.path.endswith("/handshake"):
                 with lock: result = handshakes.get(identifier, "")
                 self.reply(200, result.encode())
+            elif parsed.path.endswith("/handshakepath"):
+                with lock: result = handshake_paths.get(identifier, "")
+                self.reply(200, result.encode())
             elif parsed.path.endswith("/handshakequery"):
                 with lock: result = handshake_queries.get(identifier, "")
                 self.reply(200, result.encode())
@@ -103,12 +107,12 @@ class Peer(BaseHTTPRequestHandler):
         header += bytes([size]) if size < 126 else bytes([126]) + struct.pack("!H", size) if size < 65536 else bytes([127]) + struct.pack("!Q", size)
         self.connection.sendall(header + payload)
     def exact(self, count):
-        result = b""
+        result = bytearray()
         while len(result) < count:
-            data = self.connection.recv(count - len(result))
+            data = self.connection.recv(min(count - len(result), 1 << 20))
             if not data: raise EOFError()
             result += data
-        return result
+        return bytes(result)
     def websocket(self):
         parsed = urlsplit(self.path)
         identifier = parse_qs(parsed.query).get("id", [""])[0]
@@ -121,11 +125,12 @@ class Peer(BaseHTTPRequestHandler):
         self.send_header("Connection", "Upgrade")
         self.send_header("Sec-WebSocket-Accept", accept)
         offered = [value.strip() for value in self.headers.get("Sec-WebSocket-Protocol", "").split(",")]
-        if PROTOCOL in offered: self.send_header("Sec-WebSocket-Protocol", PROTOCOL)
+        if PROTOCOL in offered and not parsed.path.endswith("/NoProtocol"): self.send_header("Sec-WebSocket-Protocol", PROTOCOL)
         self.end_headers()
         with lock:
             handshakes[identifier] = self.headers.get("Authorization", "")
             handshake_queries[identifier] = parsed.query
+            handshake_paths[identifier] = parsed.path
             started.add(identifier)
         self.connection.settimeout(10)
         self.close_connection = True
@@ -133,11 +138,14 @@ class Peer(BaseHTTPRequestHandler):
             if parsed.path.endswith("/Burst"):
                 for number in range(1, 33): self.frame(2, bytes([number]))
                 self.frame(8, struct.pack("!H", 1000))
+            elif parsed.path.endswith("/Large"):
+                self.frame(2, bytes(int(parse_qs(parsed.query).get("size", ["1"])[0])))
             elif parsed.path.endswith("/Text"):
                 self.frame(1, b"not protobuf")
             elif parsed.path.endswith("/Error"):
                 if CAPABILITY in offered: self.frame(1, (MARKER + status_details(13)).encode())
                 self.frame(8, struct.pack("!H", 4013) + b"arbitrary error detail")
+            fragments = None
             while True:
                 first, second = self.exact(2)
                 opcode = first & 15
@@ -147,7 +155,13 @@ class Peer(BaseHTTPRequestHandler):
                 if size > 16777216: raise ValueError("oversized fixture request")
                 mask = self.exact(4) if second & 128 else b""
                 data = self.exact(size)
-                if mask: data = bytes(value ^ mask[index % 4] for index, value in enumerate(data))
+                if mask and size: data = (int.from_bytes(data, 'big') ^ int.from_bytes((mask * (size // 4 + 1))[:size], 'big')).to_bytes(size, 'big')
+                if opcode in (1, 2) and not first & 128:
+                    fragments = (opcode, bytearray(data)); continue
+                if opcode == 0 and fragments is not None:
+                    fragments[1].extend(data)
+                    if not first & 128: continue
+                    opcode, data = fragments[0], bytes(fragments[1]); fragments = None
                 if opcode == 8:
                     if not parsed.path.endswith(("/Burst", "/Error")): self.frame(8, struct.pack("!H", 1000))
                     break
