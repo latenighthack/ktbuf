@@ -8,12 +8,18 @@ import kotlinx.cinterop.toKString
 import kotlinx.coroutines.*
 import platform.posix.getenv
 import com.latenighthack.ktbuf.rpc.peer.uid
+import kotlin.experimental.ExperimentalNativeApi
+import kotlin.native.OsFamily
+import kotlin.native.Platform
 import kotlin.test.*
 import kotlin.time.TimeSource
 
 /** Desktop-specific unary behaviour (client timeout code, connect failure code). Shared behaviour is in commonTest/peer. */
-@OptIn(ExperimentalForeignApi::class)
+@OptIn(ExperimentalForeignApi::class, ExperimentalNativeApi::class)
 class DesktopUnaryTransportTests {
+    // Linux (Curl) aborts a cancelled request only by closing its engine, once the engine's other calls have ended. On Windows
+    // each request is aborted by itself the moment its call is cancelled (see WinHttpUnaryTransport).
+    private val abortsOnlyWithTheEngine = Platform.osFamily == OsFamily.LINUX
     private val peer: String get() = checkNotNull(getenv("KTBUF_PEER_URL")) { "KTBUF_PEER_URL not set" }.toKString()
     private fun method(name: String, vararg params: Pair<String, String>) = RpcMethodSpecifier("peer", "Transport", name, mapOf(*params))
     private fun run(block: suspend CoroutineScope.() -> Unit) = runBlocking { withTimeout(30_000) { coroutineScope { block() } } }
@@ -80,8 +86,12 @@ class DesktopUnaryTransportTests {
         stale.cancel(); stale.join()
         // A fresh engine serves new calls immediately, while the retired one waits for `other`.
         assertContentEquals(byteArrayOf(5), PlatformHttpClient().httpCall("$peer/api/peer.Transport/Echo", "POST", byteArrayOf(5), emptyMap()))
-        delay(900)
-        assertFalse(flag("cancelled", staleId), "stale transfer is aborted only when the other in-flight call has finished")
+        if (abortsOnlyWithTheEngine) {
+            delay(900)
+            assertFalse(flag("cancelled", staleId), "stale transfer is aborted only when the other in-flight call has finished")
+        } else {
+            awaitFlag("cancelled", staleId)
+        }
         assertFalse(flag("cancelled", otherId))
         // The other call is not aborted: it completes normally with its own response.
         assertContentEquals(byteArrayOf(2), other.await())
@@ -94,8 +104,13 @@ class DesktopUnaryTransportTests {
         val other = async { runCatching { hang(PlatformHttpClient(), otherId, 2) } }
         awaitFlag("started", otherId)
         stale.cancel(); stale.join()
-        delay(300)
-        assertFalse(flag("cancelled", staleId))
+        if (abortsOnlyWithTheEngine) {
+            delay(300)
+            assertFalse(flag("cancelled", staleId))
+        } else {
+            awaitFlag("cancelled", staleId)
+            assertFalse(flag("cancelled", otherId))
+        }
         other.cancel(); other.join()
         awaitFlag("cancelled", staleId)
         awaitFlag("cancelled", otherId)

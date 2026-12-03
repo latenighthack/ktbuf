@@ -167,6 +167,21 @@ private suspend fun io.ktor.client.statement.HttpResponse.boundedBody(): ByteArr
 }
 
 /**
+ * Maps a complete HTTP answer to an [RpcResponse], or to the RpcResponseException the other platforms produce for a non-2xx
+ * status or a contradictory grpc-status header (the Apple/JVM status and details mapping). [headers] has lowercase names.
+ */
+internal fun rpcResponseFor(url: String, verb: String, code: Int, headers: Map<String, String>, result: ByteArray): RpcResponse {
+    val statusHeader = headers.rpcHeader(RPC_STATUS_HEADER)
+    if (code !in 200..299 || (statusHeader != null && Status.fromHTTPCode(code, null, statusHeader).code != Codes.OK)) {
+        val message = result.decodeToString()
+        val status = Status.fromHTTPCode(code, message, statusHeader)
+        throw RpcResponseException(url, verb, status.code, status.message, RuntimeException(message),
+            RpcStatusDetails.decodeHeader(headers.rpcHeader(RPC_STATUS_DETAILS_HEADER), status.code))
+    }
+    return RpcResponse(result, headers)
+}
+
+/**
  * One HTTP request on [this] client. [timeoutMillis] bounds the whole call (CLIENT_TIMEOUT on expiry, as Apple's
  * NSURLErrorTimedOut mapping). Non-2xx responses and contradictory grpc-status headers become RpcResponseException with
  * the Apple/JVM status and details mapping; transport failures become UNAVAILABLE.
@@ -183,19 +198,36 @@ internal suspend fun KtorClient.performRequest(
             if (verb != "GET" && verb != "HEAD") setBody(ByteArrayContent(bytes, contentType?.let { ContentType.parse(it) }))
         }.execute { response ->
             val result = response.boundedBody()
-            val responseHeaders = response.headers.toRpcHeaderMap()
-            val code = response.status.value
-            val statusHeader = responseHeaders.rpcHeader(RPC_STATUS_HEADER)
-            if (code !in 200..299 || (statusHeader != null && Status.fromHTTPCode(code, null, statusHeader).code != Codes.OK)) {
-                val message = result.decodeToString()
-                val status = Status.fromHTTPCode(code, message, statusHeader)
-                throw RpcResponseException(url, verb, status.code, status.message, RuntimeException(message),
-                    RpcStatusDetails.decodeHeader(responseHeaders.rpcHeader(RPC_STATUS_DETAILS_HEADER), status.code))
-            }
-            RpcResponse(result, responseHeaders)
+            rpcResponseFor(url, verb, response.status.value, response.headers.toRpcHeaderMap(), result)
         }
     } catch (e: Throwable) { throw e.toRpcTransportFailure(url, verb) }
-    if (timeoutMillis == null) return run()
-    return withTimeoutOrNull(timeoutMillis) { run() }
+    return withCallTimeout(url, verb, timeoutMillis) { run() }
+}
+
+/** Bounds a whole call by [timeoutMillis] (when set), failing with CLIENT_TIMEOUT as Apple's NSURLErrorTimedOut mapping does. */
+internal suspend fun withCallTimeout(url: String, verb: String, timeoutMillis: Long?, block: suspend () -> RpcResponse): RpcResponse {
+    if (timeoutMillis == null) return block()
+    return withTimeoutOrNull(timeoutMillis) { block() }
         ?: throw RpcResponseException(url, verb, Codes.CLIENT_TIMEOUT, "Call timed out after $timeoutMillis ms")
+}
+
+/**
+ * The engine behind unary calls: Ktor's Curl engine on Linux ([KtorUnaryTransport]), WinHTTP directly on Windows (Ktor's
+ * WinHttp engine cannot abort a request that is waiting for its response). [call] bounds the whole call by [timeoutMillis]
+ * (CLIENT_TIMEOUT on expiry) and maps failures to the RpcResponseException the other platforms produce.
+ */
+internal interface UnaryTransport {
+    suspend fun call(url: String, method: String, bytes: ByteArray, headers: Map<String, String>, timeoutMillis: Long? = null): RpcResponse
+    /** Releases what the transport owns once its running calls have ended; further calls are not made. */
+    fun close()
+}
+
+internal expect fun newUnaryTransport(): UnaryTransport
+
+/** Unary calls over Ktor clients that are recycled after a cancelled or timed-out call (see [UnaryKtorClient]). */
+internal class KtorUnaryTransport : UnaryTransport {
+    private val clients = UnaryKtorClient()
+    override suspend fun call(url: String, method: String, bytes: ByteArray, headers: Map<String, String>, timeoutMillis: Long?): RpcResponse =
+        clients.withClient { it.performRequest(url, method, bytes, headers, timeoutMillis) }
+    override fun close() = clients.close()
 }

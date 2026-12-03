@@ -31,10 +31,10 @@ public actual class HttpRpcClient actual constructor(private val serverPath: Str
 
     // One Ktor client per HttpRpcClient (WebSockets installed for streaming). It is closed only after the lifecycle
     // is closed and every in-flight call has finished, so a running call never loses its engine.
-    // Streaming uses [client]; unary calls use a separate recycling client because Curl cannot abort a silent
-    // transfer on coroutine cancellation (see UnaryKtorClient).
+    // Streaming uses [client]; unary calls use their own transport because Curl cannot abort a silent transfer on
+    // coroutine cancellation (see UnaryKtorClient) and Ktor's WinHttp engine cannot abort one either (see WinHttpUnaryTransport).
     private val ownedClient = OwnedKtorClient()
-    private val unaryClient = UnaryKtorClient()
+    private val unaryClient = newUnaryTransport()
     private val client: io.ktor.client.HttpClient get() = ownedClient.client
     private val releaser = CoroutineScope(Dispatchers.Default)
 
@@ -56,7 +56,7 @@ public actual class HttpRpcClient actual constructor(private val serverPath: Str
         checkedRpcMessage(request)
         val base = rpcHttpBaseUrl(serverPath)
         val url = if (useApiGateway) method.toApiGatewayPath(base) else method.toPath(base)
-        unaryClient.withClient { it.performRequest(url, "POST", request, mapOf("Content-Type" to "application/proto") + headers, callTimeoutMillis) }
+        unaryClient.call(url, "POST", request, mapOf("Content-Type" to "application/proto") + headers, callTimeoutMillis)
     }
 
     actual override suspend fun serverStreamingCall(method: RpcMethodSpecifier, block: suspend RpcServerStream.() -> Unit, readyCallback: () -> Unit) =
