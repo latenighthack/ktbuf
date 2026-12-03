@@ -106,6 +106,23 @@ Curl engine (3.6.2) silently stalls when sending one large WebSocket frame (an u
 stream stays usable. Windows and the other platforms are limited only by the 16 MiB RPC message limit. Inbound messages are
 not affected.
 
+**Cancelled and timed-out calls (Linux and Windows).** Ktor's Curl engine cannot abort an in-flight request, so unary calls
+run on a recycled engine. All `PlatformHttpClient` instances share one process-wide engine (like the single OkHttp client
+on the JVM); each `HttpRpcClient` has its own, plus a separate one for streaming. `PlatformHttpClient` has no `close()`, so
+its current engine lives for the rest of the process. When a `PlatformHttpClient` call is cancelled, or the caller's
+`withTimeout` expires, the caller sees the `CancellationException` (or `TimeoutCancellationException`) immediately (under
+300 ms in the tests). The shared engine is then retired: every later call, from any `PlatformHttpClient`, runs on a fresh
+engine at once. The retired engine is closed 250 ms after its last in-flight call ends (waiting up to another 250 ms for
+request cleanup), and closing it drops the connection, so the server sees the disconnect about 0.5 s after the cancel when
+the cancelled call was the only one on that engine. Other calls in flight on the retired engine are not affected: they
+complete normally with their own responses, and the stale request is aborted only after they have finished (or been
+cancelled, which then aborts all of them together). A call that fails for other reasons (such as `UNAVAILABLE`) does not
+retire the engine. The cost is one extra engine (a Curl handle and worker thread, plus new connections) per
+cancellation, not per call. A connect or socket timeout reported by Ktor and `HttpRpcClient`'s `callTimeoutMillis` expiry
+(`CLIENT_TIMEOUT`) retire the engine the same way. The recycling is engine-agnostic code shared by both targets, so
+it also runs on Windows with WinHttp; WinHttp itself is not known to need it and this was not exercised on a Windows host
+(it is only link-checked locally). `HttpRpcClient` behaves as before.
+
 **Windows certificates and proxies.** Certificates are verified against the Windows certificate store and requests use
 the system proxy (WinHTTP settings). No configuration is needed.
 

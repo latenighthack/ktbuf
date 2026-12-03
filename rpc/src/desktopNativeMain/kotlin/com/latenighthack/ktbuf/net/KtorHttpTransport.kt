@@ -66,6 +66,7 @@ private fun closeSoon(client: KtorClient) {
  * cancelled or timed-out request to a silent server would stay connected. When a call is cancelled the client it ran
  * on is therefore retired: later calls get a fresh client, and the retired one is closed (aborting the stale transfer)
  * as soon as the calls still running on it finish. Calls that are not cancelled share one client and its connections.
+ * A call that fails inside the engine (connection refused and the like) retires the client the same way.
  */
 internal class UnaryKtorClient {
     private class Generation(val client: KtorClient) {
@@ -117,8 +118,10 @@ internal class UnaryKtorClient {
             current.compareAndSet(generation, null)
             throw e
         } catch (e: RpcResponseException) {
-            // A timed-out request is abandoned the same way as a cancelled one.
-            if (e.code == Codes.CLIENT_TIMEOUT) { cancelled = true; current.compareAndSet(generation, null) }
+            // A timed-out request is abandoned the same way as a cancelled one. An engine-level failure (such as a refused
+            // connection) retires the engine too: Ktor's Curl engine can report that failure against the next, unrelated
+            // request on the same engine, which would be wrong for a shared engine.
+            if (e.code == Codes.CLIENT_TIMEOUT || e.isEngineFailure) { cancelled = true; current.compareAndSet(generation, null) }
             throw e
         } finally {
             generation.update(release = true, retire = cancelled)
@@ -136,6 +139,10 @@ internal fun Throwable.toRpcTransportFailure(url: String, verb: String): Throwab
         RpcResponseException(url, verb, Codes.CLIENT_TIMEOUT, message ?: "Request timed out", this)
     else -> RpcResponseException(url, verb, Codes.UNAVAILABLE, message ?: this::class.simpleName ?: "Transport failure", this)
 }
+
+/** True for an UNAVAILABLE produced by [toRpcTransportFailure] (the cause is the engine's own exception), not from an HTTP status. */
+private val RpcResponseException.isEngineFailure: Boolean
+    get() = code == Codes.UNAVAILABLE && cause.let { it != null && it::class != RuntimeException::class }
 
 /** XHR-style response headers as on JS: lowercase names, repeated values joined with ", ". */
 internal fun io.ktor.http.Headers.toRpcHeaderMap(): Map<String, String> {

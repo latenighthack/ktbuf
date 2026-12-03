@@ -1,12 +1,16 @@
 package com.latenighthack.ktbuf.net
 
 /**
- * Each instance owns its own Ktor client, created on first use (see [UnaryKtorClient]). The common API has no close, so the engine
- * (a Curl handle and its worker thread) lives for the rest of the process unless every request on it was cancelled.
+ * Every [PlatformHttpClient] shares one process-wide Ktor client (like the JVM's single OkHttp client), held by this
+ * recycling [UnaryKtorClient]. When a call is cancelled or times out, that engine is retired: new calls (from any
+ * PlatformHttpClient) get a fresh engine, and the retired one is closed, aborting the stale transfer, once its other
+ * in-flight calls have finished. There is no public close, so the current engine lives for the rest of the process.
  */
-actual class PlatformHttpClient: HttpClient {
-    private val ktor = UnaryKtorClient()
+internal object SharedPlatformHttpEngine {
+    val client = UnaryKtorClient()
+}
 
+actual class PlatformHttpClient: HttpClient {
     actual override suspend fun httpCall(url: String, method: String, request: ByteArray, headers: Map<String, String>): ByteArray =
-        ktor.withClient { it.performRequest(url, method, request, headers) }.data
+        SharedPlatformHttpEngine.client.withClient { it.performRequest(url, method, request, headers) }.data
 }
