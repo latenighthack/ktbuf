@@ -110,6 +110,19 @@ kotlin {
     macosX64()
     macosArm64()
     linuxX64()
+    linuxArm64()
+    mingwX64()
+
+    // desktopNative: Linux + Windows native targets share one source set (Ktor-based transports later).
+    @OptIn(ExperimentalKotlinGradlePluginApi::class)
+    applyDefaultHierarchyTemplate {
+        common {
+            group("desktopNative") {
+                withLinux()
+                withMingw()
+            }
+        }
+    }
 
     sourceSets {
         val commonMain by getting {

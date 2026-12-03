@@ -11,10 +11,10 @@ import com.latenighthack.ktbuf.net.StreamTicketProvider
 
 @Suppress("EXPECT_ACTUAL_CLASSIFIERS_ARE_IN_BETA_WARNING")
 public actual class HttpRpcClient actual constructor(serverPath: String, useApiGateway: Boolean) : RpcClient {
-    /** Linux has no built-in transport; the timeout is accepted for a uniform API. */
+    /** Linux and Windows have no built-in transport; the timeout is accepted for a uniform API. */
     actual constructor(serverPath: String, useApiGateway: Boolean, @Suppress("UNUSED_PARAMETER") callTimeoutMillis: Long) :
         this(serverPath, useApiGateway)
-    /** Linux has no built-in transport; the ticket provider is accepted for a uniform API and never called. */
+    /** Linux and Windows have no built-in transport; the ticket provider is accepted for a uniform API and never called. */
     actual constructor(serverPath: String, useApiGateway: Boolean, @Suppress("UNUSED_PARAMETER") streamTicketProvider: StreamTicketProvider?, @Suppress("UNUSED_PARAMETER") streamTicketParameter: String) :
         this(serverPath, useApiGateway)
     private val lifecycle = com.latenighthack.ktbuf.net.RpcClientLifecycle()
@@ -26,7 +26,7 @@ public actual class HttpRpcClient actual constructor(serverPath: String, useApiG
         headers: Map<String, String>,
         request: ByteArray
     ): RpcResponse = lifecycle.call {
-        throw RpcResponseException(method.toPath(""), "POST", Codes.UNIMPLEMENTED, "Built-in RPC transport is not supported on Linux; supply a custom RpcClient")
+        throw RpcResponseException(method.toPath(""), "POST", Codes.UNIMPLEMENTED, "Built-in RPC transport is not supported on Linux and Windows; supply a custom RpcClient")
     }
 
     actual override suspend fun serverStreamingCall(method: RpcMethodSpecifier, block: suspend RpcServerStream.() -> Unit, readyCallback: () -> Unit) =
@@ -38,7 +38,7 @@ public actual class HttpRpcClient actual constructor(serverPath: String, useApiG
         block: suspend RpcServerStream.() -> Unit,
         readyCallback: () -> Unit
     ) : Unit = lifecycle.call {
-        throw RpcResponseException(method.toPath(""), "WS", Codes.UNIMPLEMENTED, "Built-in RPC transport is not supported on Linux; supply a custom RpcClient")
+        throw RpcResponseException(method.toPath(""), "WS", Codes.UNIMPLEMENTED, "Built-in RPC transport is not supported on Linux and Windows; supply a custom RpcClient")
     }
 
 }
