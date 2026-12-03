@@ -1,0 +1,10 @@
+package = com.latenighthack.ktbuf.net.openssl
+---
+/* Opaque declarations only: no system OpenSSL headers are needed. The symbols resolve at final link time against the
+   OpenSSL that Ktor's Curl klib statically links (libssl.a / libcrypto.a). */
+typedef struct ktbuf_ssl_ctx_st KtbufSslCtx;
+typedef struct ktbuf_ssl_method_st KtbufSslMethod;
+extern KtbufSslMethod *TLS_client_method(void);
+extern KtbufSslCtx *SSL_CTX_new(const KtbufSslMethod *method);
+extern void SSL_CTX_free(KtbufSslCtx *ctx);
+extern void ERR_clear_error(void);

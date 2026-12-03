@@ -150,8 +150,10 @@ kotlin {
     iosSimulatorArm64()
     macosX64()
     macosArm64()
-    linuxX64()
-    linuxArm64()
+    // The Linux targets declare just the four OpenSSL prototypes used to prime OpenSSL (see DesktopEngine.linux.kt) so
+    // they link against the OpenSSL statically built into Ktor's Curl klib (no system headers or libraries involved).
+    linuxX64 { compilations["main"].cinterops.create("ktbufopenssl") { defFile(project.file("src/nativeInterop/cinterop/ktbufopenssl.def")) } }
+    linuxArm64 { compilations["main"].cinterops.create("ktbufopenssl") { defFile(project.file("src/nativeInterop/cinterop/ktbufopenssl.def")) } }
     mingwX64()
 
     // desktopNative: Linux + Windows native targets share one source set (Ktor-based transports later).
