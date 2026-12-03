@@ -4,8 +4,12 @@
 # Writes ca.pem (test CA to install in the system trust store), server.pem/server.key (CA-signed, SAN 127.0.0.1 + localhost)
 # and untrusted.pem/untrusted.key (self-signed, NOT signed by the CA: the negative-verification peer).
 set -euo pipefail
-exec 3>&2 2>/dev/null
-trap 'echo "gen-test-tls failed" >&3' ERR
+# Git Bash (MSYS) would rewrite the "/CN=..." subject arguments into Windows paths.
+export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*'
+log=$(mktemp)
+exec 3>&2 2>"$log"
+trap 'echo "gen-test-tls failed:" >&3; cat "$log" >&3' ERR
+trap 'rm -f "$log"' EXIT
 out=${1:?outdir}; mkdir -p "$out"; cd "$out"
 cat > ext.cnf <<'CNF'
 [leaf]
