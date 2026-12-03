@@ -7,6 +7,7 @@ name: Runtime and generated consumers
     branches:
     - main
   workflow_call: {}
+  workflow_dispatch: {}
 concurrency:
   group: runtime-${{ github.ref }}
   cancel-in-progress: true
