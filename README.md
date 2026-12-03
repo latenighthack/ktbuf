@@ -116,8 +116,9 @@ engine at once. The retired engine is closed 250 ms after its last in-flight cal
 request cleanup), and closing it drops the connection, so the server sees the disconnect about 0.5 s after the cancel when
 the cancelled call was the only one on that engine. Other calls in flight on the retired engine are not affected: they
 complete normally with their own responses, and the stale request is aborted only after they have finished (or been
-cancelled, which then aborts all of them together). A call that fails for other reasons (such as `UNAVAILABLE`) does not
-retire the engine. The cost is one extra engine (a Curl handle and worker thread, plus new connections) per
+cancelled, which then aborts all of them together). A transport failure raised by the engine itself (for example a
+refused connection, `UNAVAILABLE`) also retires it, because Ktor's Curl engine can otherwise report that stale error on a
+later, unrelated call; an HTTP error status does not retire the engine. The cost is one extra engine (a Curl handle and worker thread, plus new connections) per
 cancellation, not per call. A connect or socket timeout reported by Ktor and `HttpRpcClient`'s `callTimeoutMillis` expiry
 (`CLIENT_TIMEOUT`) retire the engine the same way. The recycling is engine-agnostic code shared by both targets, so
 it also runs on Windows with WinHttp; WinHttp itself is not known to need it and this was not exercised on a Windows host
