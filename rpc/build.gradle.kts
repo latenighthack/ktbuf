@@ -118,8 +118,8 @@ kotlin {
     applyDefaultHierarchyTemplate {
         common {
             group("desktopNative") {
-                withLinux()
-                withMingw()
+                group("linux") { withLinux() }
+                group("mingw") { withMingw() }
             }
         }
     }
@@ -154,11 +154,9 @@ kotlin {
             }
         }
         val linuxMain by getting {
-            dependsOn(desktopNativeMain)
             dependencies { implementation(libs.ktor.client.curl) }
         }
         val mingwMain by getting {
-            dependsOn(desktopNativeMain)
             dependencies { implementation(libs.ktor.client.winhttp) }
         }
 
