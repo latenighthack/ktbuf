@@ -147,7 +147,6 @@ class Peer(BaseHTTPRequestHandler):
             elif parsed.path.endswith("/Error"):
                 if CAPABILITY in offered: self.frame(1, (MARKER + status_details(13)).encode())
                 self.frame(8, struct.pack("!H", 4013) + b"arbitrary error detail")
-            fragments = None
             while True:
                 first, second = self.exact(2)
                 opcode = first & 15
@@ -158,12 +157,6 @@ class Peer(BaseHTTPRequestHandler):
                 mask = self.exact(4) if second & 128 else b""
                 data = self.exact(size)
                 if mask and size: data = (int.from_bytes(data, 'big') ^ int.from_bytes((mask * (size // 4 + 1))[:size], 'big')).to_bytes(size, 'big')
-                if opcode in (1, 2) and not first & 128:
-                    fragments = (opcode, bytearray(data)); continue
-                if opcode == 0 and fragments is not None:
-                    fragments[1].extend(data)
-                    if not first & 128: continue
-                    opcode, data = fragments[0], bytes(fragments[1]); fragments = None
                 if opcode == 8:
                     if not parsed.path.endswith(("/Burst", "/Error")): self.frame(8, struct.pack("!H", 1000))
                     break

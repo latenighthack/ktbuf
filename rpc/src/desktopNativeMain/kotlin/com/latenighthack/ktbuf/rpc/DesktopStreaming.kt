@@ -23,8 +23,6 @@ import kotlinx.coroutines.channels.ClosedSendChannelException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-private const val OUTBOUND_FRAGMENT_BYTES = 1024 * 1024
-
 /**
  * WebSocket streaming call for the desktop native targets, mirroring the Apple implementation. [client] must have the
  * Ktor WebSockets plugin installed and is owned by the caller. No Ktor type is exposed by the public API.
@@ -155,32 +153,17 @@ private suspend fun runStream(
                 throw e
             }
         }
-        /**
-         * The Curl engine stalls on a single outbound frame of roughly 5 MB or more (the connection is left silent until
-         * the peer times out), so large messages go out as RFC 6455 fragments; the peer reassembles one message.
-         */
-        suspend fun sendFragmented(bytes: ByteArray) {
-            var offset = 0
-            try {
-                while (offset < bytes.size) {
-                    val end = minOf(bytes.size, offset + OUTBOUND_FRAGMENT_BYTES)
-                    sendFrame(Frame.Binary(end == bytes.size, bytes.copyOfRange(offset, end)))
-                    offset = end
-                }
-            } catch (e: Throwable) {
-                // A half-written message would corrupt the next one; the socket cannot be reused.
-                if (offset > 0) session.cancel()
-                throw e
-            }
-        }
         val stream = object : RpcServerStream {
             override suspend fun receive(): ByteArray = inbound.receive()
             override suspend fun send(bytes: ByteArray) {
                 sending.withLock {
                     check(!outboundClosed) { "Request stream is closed" }
                     if (bytes.size > byteLimit) throw failure(Codes.RESOURCE_EXHAUSTED, "RPC frame exceeds byte limit")
-                    if (bytes.size <= OUTBOUND_FRAGMENT_BYTES) sendFrame(Frame.Binary(true, bytes))
-                    else sendFragmented(bytes)
+                    // Checked before anything is written so the stream stays usable (see desktopMaxOutboundWebSocketFrameBytes).
+                    if (bytes.size > desktopMaxOutboundWebSocketFrameBytes) {
+                        throw failure(Codes.RESOURCE_EXHAUSTED, "RPC frame exceeds the ${desktopMaxOutboundWebSocketFrameBytes / (1024 * 1024)} MiB outbound WebSocket limit of the Linux transport")
+                    }
+                    sendFrame(Frame.Binary(true, bytes))
                 }
             }
             override suspend fun closeOutbound() {

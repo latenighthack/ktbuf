@@ -12,3 +12,4 @@ actual val platformJoinsRepeatedResponseHeaders: Boolean = true
 actual val platformReportsOversizedInboundAsResourceExhausted: Boolean = false
 actual val platformConnectsWithoutSelectedStreamProtocol: Boolean = false
 actual val platformEndsHalfClosedStreamCleanly: Boolean = isNode
+actual val platformMaxOutboundMessageBytes: Int = Int.MAX_VALUE

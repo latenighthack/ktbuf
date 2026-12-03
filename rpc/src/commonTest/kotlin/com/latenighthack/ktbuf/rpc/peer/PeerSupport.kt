@@ -32,6 +32,9 @@ expect val platformConnectsWithoutSelectedStreamProtocol: Boolean
 /** False in browsers: after a half-close the clean server close surfaces as a transport failure instead of end-of-stream. */
 expect val platformEndsHalfClosedStreamCleanly: Boolean
 
+/** Largest single outbound stream message the platform sends reliably; Linux's Curl engine stalls above a few MiB (limit 2 MiB), so it fails fast there. */
+expect val platformMaxOutboundMessageBytes: Int
+
 /** The peer keeps its started/cancelled flags for its whole life and is shared by every test task of one build, so ids are unique per run. */
 private val runToken = Random.nextLong().toString(36).removePrefix("-")
 internal fun uid(id: String) = "$id-$runToken"

@@ -14,3 +14,4 @@ actual val platformJoinsRepeatedResponseHeaders: Boolean = true
 actual val platformReportsOversizedInboundAsResourceExhausted: Boolean = !isApple
 actual val platformConnectsWithoutSelectedStreamProtocol: Boolean = true
 actual val platformEndsHalfClosedStreamCleanly: Boolean = true
+actual val platformMaxOutboundMessageBytes: Int = if (Platform.osFamily == OsFamily.LINUX) 2 * 1024 * 1024 else Int.MAX_VALUE

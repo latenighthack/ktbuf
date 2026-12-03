@@ -100,6 +100,12 @@ located by probing, in order: `SSL_CERT_FILE` / `SSL_CERT_DIR`, then `/etc/ssl/c
 Proxies are configured through curl's environment variables: `https_proxy` / `HTTPS_PROXY`, `http_proxy` (lowercase
 only), `ALL_PROXY` and `no_proxy` / `NO_PROXY`.
 
+**Linux outbound message limit.** A single outbound stream message on Linux may be at most 2 MiB (2,097,152 bytes). Ktor's
+Curl engine (3.6.2) silently stalls when sending one large WebSocket frame (an unhandled `CURLE_AGAIN` in its
+`trySendWebSocketFrame`), so larger sends fail immediately with `RESOURCE_EXHAUSTED` before anything is written and the
+stream stays usable. Windows and the other platforms are limited only by the 16 MiB RPC message limit. Inbound messages are
+not affected.
+
 **Windows certificates and proxies.** Certificates are verified against the Windows certificate store and requests use
 the system proxy (WinHTTP settings). No configuration is needed.
 

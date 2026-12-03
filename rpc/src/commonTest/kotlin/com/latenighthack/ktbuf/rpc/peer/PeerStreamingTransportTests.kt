@@ -299,7 +299,7 @@ class PeerStreamingTransportTests {
         val client = HttpRpcClient(peerUrl())
         try {
             client.serverStreamingCall(method("Echo", "ds-large"), {
-                for (size in listOf(1_142_787, 5_000_000, 8 * 1024 * 1024, 16 * 1024 * 1024)) {
+                for (size in listOf(1_142_787, 2 * 1024 * 1024, 5_000_000, 8 * 1024 * 1024, 16 * 1024 * 1024).filter { it <= platformMaxOutboundMessageBytes }) {
                     val payload = ByteArray(size) { (it % 251).toByte() }
                     send(payload)
                     assertContentEquals(payload, receive())
