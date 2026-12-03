@@ -17,6 +17,9 @@ expect fun peerUrl(): String
 /** False only in browsers, which cannot send custom handshake headers and cannot read a rejected WebSocket upgrade. */
 expect val platformCanSendHandshakeHeaders: Boolean
 
+/** False in browsers and on Windows: they cannot read the status or headers of a rejected WebSocket upgrade (Ktor's WinHttp engine throws instead of returning the response), so the rejection surfaces as UNAVAILABLE. */
+expect val platformReadsRejectedHandshakeStatus: Boolean
+
 /** False on the JVM, Android and Apple: their response-header maps preserve the server's key case. */
 expect val platformLowercasesResponseHeaderKeys: Boolean
 

@@ -57,7 +57,11 @@ internal suspend fun desktopServerStreamingCall(
             if (response.status != HttpStatusCode.SwitchingProtocols) throw handshakeRejection(response, url)
             val session = response.body<DefaultClientWebSocketSession>()
             upgraded = true
-            runStream(session, url, target, byteLimit, block, readyCallback)
+            try {
+                runStream(session, url, target, byteLimit, block, readyCallback)
+            } finally {
+                response.endCall()
+            }
         }
     } catch (e: CancellationException) {
         throw e
@@ -66,6 +70,12 @@ internal suspend fun desktopServerStreamingCall(
         throw handshakeFailure(e, target, url)
     }
 }
+
+/**
+ * Ends the call's engine resources once the stream is over, so that `execute` can return. A no-op where cancelling the
+ * session already does that (Curl); on Windows see the actual.
+ */
+internal expect fun HttpResponse.endCall()
 
 private suspend fun runStream(
     session: DefaultClientWebSocketSession,

@@ -7,6 +7,7 @@ actual fun peerUrl(): String {
     return value as? String ?: error("Missing peer URL: " + if (isNode) "Node environment" else js("JSON.stringify(window.__karma__.config)"))
 }
 actual val platformCanSendHandshakeHeaders: Boolean = isNode
+actual val platformReadsRejectedHandshakeStatus: Boolean = isNode
 actual val platformLowercasesResponseHeaderKeys: Boolean = true
 actual val platformJoinsRepeatedResponseHeaders: Boolean = true
 actual val platformReportsOversizedInboundAsResourceExhausted: Boolean = false

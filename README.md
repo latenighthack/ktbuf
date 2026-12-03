@@ -106,7 +106,7 @@ Curl engine (3.6.2) silently stalls when sending one large WebSocket frame (an u
 stream stays usable. Windows and the other platforms are limited only by the 16 MiB RPC message limit. Inbound messages are
 not affected.
 
-**Cancelled and timed-out calls (Linux and Windows).** Ktor's Curl engine cannot abort an in-flight request, so unary calls
+**Cancelled and timed-out calls (Linux).** Ktor's Curl engine cannot abort an in-flight request, so unary calls
 run on a recycled engine. All `PlatformHttpClient` instances share one process-wide engine (like the single OkHttp client
 on the JVM); each `HttpRpcClient` has its own, plus a separate one for streaming. `PlatformHttpClient` has no `close()`, so
 its current engine lives for the rest of the process. When a `PlatformHttpClient` call is cancelled, or the caller's
@@ -120,9 +120,25 @@ cancelled, which then aborts all of them together). A transport failure raised b
 refused connection, `UNAVAILABLE`) also retires it, because Ktor's Curl engine can otherwise report that stale error on a
 later, unrelated call; an HTTP error status does not retire the engine. The cost is one extra engine (a Curl handle and worker thread, plus new connections) per
 cancellation, not per call. A connect or socket timeout reported by Ktor and `HttpRpcClient`'s `callTimeoutMillis` expiry
-(`CLIENT_TIMEOUT`) retire the engine the same way. The recycling is engine-agnostic code shared by both targets, so
-it also runs on Windows with WinHttp; WinHttp itself is not known to need it and this was not exercised on a Windows host
-(it is only link-checked locally). `HttpRpcClient` behaves as before.
+(`CLIENT_TIMEOUT`) retire the engine the same way. `HttpRpcClient` behaves as before.
+
+**Cancelled and timed-out calls (Windows).** Unary calls do not go through Ktor's WinHttp engine, because that engine cannot
+abort a request that is waiting for its response: its cleanup first removes the request's status callback, WinHTTP refuses
+that while the request is pending (`ERROR_WINHTTP_INCORRECT_HANDLE_STATE`, 12019), and the exception stops the cleanup
+before `WinHttpCloseHandle`. The request and its connection then stay open until the server answers (measured on
+windows-latest: the connection stayed `ESTABLISHED`; closing only WinHTTP's session or connection handle does not abort it
+either). ktbuf instead calls WinHTTP directly for unary requests: each call runs the blocking WinHTTP calls on a worker
+thread (up to 64 calls in flight at once) and cancellation, a `withTimeout` or `callTimeoutMillis` closes that call's
+request handle, which drops its connection at once. No engine is recycled and one cancelled call never affects another.
+All calls share one process-wide WinHTTP session (and connection pool). As on the Linux path, but with WinHTTP's own defaults: HTTP/2 is enabled,
+cookies are off, GET and HEAD follow redirects (up to 20) and other methods do not, responses over 16 MiB fail the call, and
+there is no receive timeout other than the caller's. Streaming still uses Ktor's WinHttp engine (see below).
+
+**Windows streaming limitations.** Ktor 3.6.2's WinHttp WebSocket never ends its call after the stream is cancelled (its send
+loop only stops when the socket job is cancelled, which waits for the loop), so ktbuf cancels the response's call itself once
+a stream ends. The engine also tries to upgrade every response to a WebSocket without looking at the status, so a handshake
+the server rejects (for example 403) fails with `UNAVAILABLE` and no status details (`WinHttpWebSocketCompleteUpgrade` fails
+with error 4317); the HTTP status and `grpc-status` headers of a rejected upgrade are not available, as in browsers.
 
 **Linux OpenSSL notes (Fedora/RHEL, shared libraries).** The Linux transport links its own copy of OpenSSL statically
 (inside Ktor's libcurl); no system libssl or libcurl is needed.

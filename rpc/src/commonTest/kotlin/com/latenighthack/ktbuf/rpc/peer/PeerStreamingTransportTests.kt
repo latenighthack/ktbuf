@@ -77,11 +77,11 @@ class PeerStreamingTransportTests {
         val client = HttpRpcClient(peerUrl())
         try {
             val failure = assertFailsWith<RpcResponseException> { client.serverStreamingCall(method("FailHandshake", "ds-fail"), { receive() }, {}) }
-            if (platformCanSendHandshakeHeaders) {
+            if (platformReadsRejectedHandshakeStatus) {
                 assertEquals(Codes.PERMISSION_DENIED, failure.code)
                 assertEquals("OWNER_MISMATCH", failure.status?.errorInfo()?.reason)
             } else {
-                // Browsers expose nothing about a rejected upgrade.
+                // Browsers and Ktor's WinHttp engine expose nothing about a rejected upgrade.
                 assertEquals(Codes.UNAVAILABLE, failure.code)
                 assertNull(failure.status)
             }
