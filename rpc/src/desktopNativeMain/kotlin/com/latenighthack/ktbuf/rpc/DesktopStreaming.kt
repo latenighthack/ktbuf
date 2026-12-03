@@ -11,6 +11,10 @@ import io.ktor.client.request.prepareRequest
 import io.ktor.client.statement.HttpResponse
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.HttpHeaders
+import io.ktor.http.decodeURLQueryComponent
+import io.ktor.http.encodeURLParameter
+import io.ktor.http.encodeURLPath
+import io.ktor.http.encodeURLQueryComponent
 import io.ktor.websocket.CloseReason
 import io.ktor.websocket.Frame
 import io.ktor.websocket.readText
@@ -77,11 +81,12 @@ private suspend fun runStream(
     coroutineScope {
         val selectedProtocol = session.call.response.headers[HttpHeaders.SecWebSocketProtocol]?.trim()
         val inbound = RpcInboundBuffer(byteLimit)
-        var statusMarker: String? = null
-        var terminal: Throwable? = null
+        // Written by the pump, read by callers that may run on other threads.
+        val statusMarker = AtomicReference<String?>(null)
+        val terminal = AtomicReference<Throwable?>(null)
 
         fun stop(cause: Throwable?) {
-            if (cause != null && terminal == null) terminal = cause
+            if (cause != null) terminal.compareAndSet(null, cause)
             inbound.close(cause)
         }
 
@@ -98,7 +103,7 @@ private suspend fun runStream(
             val status = reason?.let { Status.fromWSCode(it.code.toInt(), it.message) }
                 ?: return failure(Codes.UNAVAILABLE, "Socket closed without a close status")
             return if (status.code == Codes.OK) null
-            else RpcResponseException(url, "WS", status.code, status.message, null, RpcStatusDetails.decodeMarker(statusMarker, status.code))
+            else RpcResponseException(url, "WS", status.code, status.message, null, RpcStatusDetails.decodeMarker(statusMarker.value, status.code))
         }
 
         val pump = launch(start = CoroutineStart.UNDISPATCHED) {
@@ -107,16 +112,16 @@ private suspend fun runStream(
                     when (frame) {
                         is Frame.Text -> {
                             val text = frame.readText()
-                            if (statusMarker == null && RpcStatusDetails.isMarker(text)) {
+                            if (statusMarker.value == null && RpcStatusDetails.isMarker(text)) {
                                 // One status marker may precede the error close; the next frame must be the close.
-                                statusMarker = text
+                                statusMarker.value = text
                                 continue
                             }
-                            if (statusMarker != null) throw failure(Codes.INVALID_ARGUMENT, "RPC frame after status marker")
+                            if (statusMarker.value != null) throw failure(Codes.INVALID_ARGUMENT, "RPC frame after status marker")
                             throw failure(Codes.INVALID_ARGUMENT, "Expected a binary RPC response")
                         }
                         is Frame.Binary -> {
-                            if (statusMarker != null) throw failure(Codes.INVALID_ARGUMENT, "RPC frame after status marker")
+                            if (statusMarker.value != null) throw failure(Codes.INVALID_ARGUMENT, "RPC frame after status marker")
                             val bytes = frame.data
                             if (bytes.size > byteLimit) throw failure(Codes.RESOURCE_EXHAUSTED, "RPC response queue exceeds byte limit")
                             if (!inbound.offer(bytes)) throw failure(Codes.RESOURCE_EXHAUSTED, "RPC response queue is full")
@@ -142,7 +147,12 @@ private suspend fun runStream(
             try {
                 session.outgoing.send(frame)
             } catch (e: ClosedSendChannelException) {
-                throw terminal ?: failure(Codes.UNAVAILABLE, "Socket closed")
+                throw terminal.value ?: failure(Codes.UNAVAILABLE, "Socket closed")
+            } catch (e: CancellationException) {
+                // A socket cancelled by the pump (failure) or the peer fails `outgoing` with its cancellation cause; that is a
+                // transport failure for this caller, not the caller's own cancellation.
+                if (currentCoroutineContext().isActive) throw terminal.value ?: failure(Codes.UNAVAILABLE, "Socket closed", e)
+                throw e
             }
         }
         /**
@@ -199,13 +209,48 @@ private suspend fun runStream(
     }
 }
 
-/** Never carries Ktor's message verbatim: it can embed the handshake URL, which holds the ticket. */
-private fun sanitized(error: Throwable, target: StreamTarget): Throwable {
-    val secret = target.url.removePrefix(target.safeUrl)
+/**
+ * Never carries Ktor's message verbatim: it can embed the handshake URL, which holds the ticket. Removes the ticketed URL
+ * suffix, the ticket value as it appears in the URL, and its decoded and re-encoded forms (a message may quote only the
+ * query value or a re-encoded URL).
+ */
+internal fun sanitized(error: Throwable, target: StreamTarget): Throwable {
+    val suffix = target.url.removePrefix(target.safeUrl)
+    val secrets = linkedSetOf<String>()
+    if (suffix.isNotEmpty()) {
+        secrets += suffix
+        val encoded = suffix.substringAfterLast('=')
+        val decoded = runCatching { encoded.decodeURLQueryComponent(plusIsSpace = true) }.getOrDefault(encoded)
+        val raw = runCatching { encoded.decodeURLQueryComponent() }.getOrDefault(encoded)
+        for (value in listOf(encoded, decoded, raw)) {
+            secrets += value
+            secrets += value.encodeURLParameter()
+            secrets += value.encodeURLQueryComponent()
+            secrets += value.encodeURLPath()
+        }
+    }
     var message = error.message.orEmpty()
-    if (secret.isNotEmpty()) message = message.replace(secret, "")
+    // Longest first so a full URL is not left half-redacted by one of its own parts.
+    for (secret in secrets.filter { it.isNotEmpty() }.sortedByDescending { it.length }) message = message.replace(secret, "")
     message = message.replace(target.url, target.safeUrl)
+    // Any mix of literal / percent-encoded (either hex case) / '+' spellings of the decoded ticket.
+    if (suffix.isNotEmpty()) {
+        val decoded = runCatching { suffix.substringAfterLast('=').decodeURLQueryComponent(plusIsSpace = true) }.getOrDefault("")
+        if (decoded.isNotEmpty()) message = message.replace(anySpellingOf(decoded), "")
+    }
     return RuntimeException("${error::class.simpleName}: $message")
+}
+
+private fun anySpellingOf(value: String): Regex {
+    val pattern = StringBuilder("(?i)")
+    for (ch in value) {
+        val alternatives = mutableListOf(Regex.escape(ch.toString()))
+        if (ch == ' ') alternatives += "\\+"
+        val hex = ch.toString().encodeToByteArray().joinToString("") { "%" + (it.toInt() and 0xff).toString(16).padStart(2, '0') }
+        alternatives += hex
+        pattern.append("(?:").append(alternatives.joinToString("|")).append(")")
+    }
+    return Regex(pattern.toString())
 }
 
 private fun handshakeFailure(error: Throwable, target: StreamTarget, url: String): RpcResponseException {

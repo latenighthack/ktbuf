@@ -15,7 +15,7 @@ import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.content.ByteArrayContent
-import io.ktor.utils.io.readRemaining
+import io.ktor.utils.io.readBuffer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -41,7 +41,7 @@ internal fun newDesktopKtorClient(): KtorClient = KtorClient(desktopEngine()) { 
 internal class OwnedKtorClient {
     private val holder = lazy { newDesktopKtorClient() }
     val client: KtorClient get() = holder.value
-    fun close() { if (holder.isInitialized()) holder.value.close() }
+    fun close() { if (holder.isInitialized()) closeSoon(holder.value) }
 }
 
 private const val CLOSE_GRACE_MILLIS = 250L
@@ -151,7 +151,10 @@ internal fun io.ktor.http.Headers.toRpcHeaderMap(): Map<String, String> {
 private suspend fun io.ktor.client.statement.HttpResponse.boundedBody(): ByteArray {
     val declared = headers[HttpHeaders.ContentLength]?.toLongOrNull()
     if (declared != null && declared > MAX_RPC_MESSAGE_BYTES) throw ResponseLimitException()
-    val bytes = bodyAsChannel().readRemaining(MAX_RPC_MESSAGE_BYTES.toLong() + 1).readByteArray()
+    val channel = bodyAsChannel()
+    val bytes = channel.readBuffer(MAX_RPC_MESSAGE_BYTES.toLong() + 1).readByteArray()
+    // A bounded read stops quietly at a failed channel; a body cut short by a transport error must not look complete.
+    channel.closedCause?.let { throw it }
     if (bytes.size > MAX_RPC_MESSAGE_BYTES) throw ResponseLimitException()
     return bytes
 }
