@@ -181,6 +181,10 @@ class Peer(BaseHTTPRequestHandler):
         finally:
             with lock: cancelled.add(identifier)
 
+# socketserver's default listen backlog is 5. Windows resets connections that overflow it (WinHTTP error 12030) where
+# Linux drops the SYN and the client retries, so bursts of concurrent calls (the gate test's 50 POSTs) need a deeper queue.
+ThreadingHTTPServer.request_queue_size = 128
+
 class TlsServer(ThreadingHTTPServer):
     """Optional TLS (`--tls cert.pem key.pem`): HTTPS and WSS from the same handler. The handshake runs lazily in the
     handler thread so a client that rejects the certificate never blocks the accept loop."""
