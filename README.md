@@ -128,10 +128,13 @@ that while the request is pending (`ERROR_WINHTTP_INCORRECT_HANDLE_STATE`, 12019
 before `WinHttpCloseHandle`. The request and its connection then stay open until the server answers (measured on
 windows-latest: the connection stayed `ESTABLISHED`; closing only WinHTTP's session or connection handle does not abort it
 either). ktbuf instead calls WinHTTP directly for unary requests: each call runs the blocking WinHTTP calls on a worker
-thread (up to 64 calls in flight at once) and cancellation, a `withTimeout` or `callTimeoutMillis` closes that call's
-request handle, which drops its connection at once. No engine is recycled and one cancelled call never affects another.
+thread and cancellation, a `withTimeout` or `callTimeoutMillis` closes that call's request handle, which cancels the
+request at once (an HTTP/1.1 connection is closed; with HTTP/2 only the stream is reset). No engine is recycled and one
+cancelled call never affects another. At most 64 unary calls are in flight per process on Windows: later calls queue for a
+free thread and their `callTimeoutMillis` keeps running while they queue, and a long-poll without a timeout holds its thread
+until the server answers or the caller cancels (calls cancelled while queued never open a connection).
 All calls share one process-wide WinHTTP session (and connection pool). As on the Linux path, but with WinHTTP's own defaults: HTTP/2 is enabled,
-cookies are off, GET and HEAD follow redirects (up to 20) and other methods do not, responses over 16 MiB fail the call, and
+cookies are off, GET and HEAD follow redirects (up to 20; an https to http redirect is not followed and its 3xx response is returned, and `Authorization`, `Cookie` and `Proxy-Authorization` are dropped when a redirect changes scheme, host or port) and other methods do not, TLS is limited to 1.2 and 1.3, request headers with CR, LF, NUL or non-ASCII characters are rejected with `IllegalArgumentException` (as OkHttp does), a body shorter than its `Content-Length` fails with `UNAVAILABLE`, responses over 16 MiB fail the call, and
 there is no receive timeout other than the caller's. Streaming still uses Ktor's WinHttp engine (see below).
 
 **Windows streaming limitations.** Ktor 3.6.2's WinHttp WebSocket never ends its call after the stream is cancelled (its send

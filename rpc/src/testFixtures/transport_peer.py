@@ -90,6 +90,19 @@ class Peer(BaseHTTPRequestHandler):
                         self.close_connection = True
                         return
                 self.reply(200, body)
+            elif parsed.path.endswith("/Truncated"):
+                # Declares 100 bytes, sends 10 and closes: a transfer cut short.
+                self.send_response(200)
+                self.send_header("Content-Length", "100")
+                self.end_headers()
+                self.wfile.write(b"0123456789")
+                self.wfile.flush()
+                self.close_connection = True
+            elif parsed.path.endswith("/ReflectCredentials"):
+                text = "|".join(self.headers.get(name) or "-" for name in ("Authorization", "Cookie", "X-Keep"))
+                self.reply(200, text.encode())
+            elif parsed.path.endswith("/Redirect"):
+                self.reply(302, b"", [("Location", parse_qs(parsed.query).get("to", [""])[0])])
             elif parsed.path.endswith("/Error"):
                 self.reply(409, b"arbitrary error detail", [("grpc-status", "6"), ("grpc-status-details-bin", status_details(6))])
             elif parsed.path.endswith("/MismatchedDetails"):
