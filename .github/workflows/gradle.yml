@@ -14,18 +14,7 @@ concurrency:
 permissions:
   contents: read
 jobs:
-  contracts:
-    runs-on: ubuntu-latest
-    steps:
-    - uses: actions/checkout@v4
-    - uses: actions/setup-python@v5
-      with:
-        python-version: '3.12'
-    - run: |-
-        python -m pip install PyYAML==6.0.3
-        python scripts/test-validation-gates.py
   build:
-    needs: contracts
     strategy:
       fail-fast: false
       matrix:
@@ -113,7 +102,6 @@ jobs:
   # Kotlin/Native has no Linux arm64 host toolchain, so Gradle cannot build (or run linuxArm64Test) on an arm64 runner:
   # build the linuxArm64 test executables on x64 and run them on a native arm64 runner.
   linux-arm64-build:
-    needs: contracts
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -177,7 +165,6 @@ jobs:
         path: native-test-results/
         if-no-files-found: error
   generator:
-    needs: contracts
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v4

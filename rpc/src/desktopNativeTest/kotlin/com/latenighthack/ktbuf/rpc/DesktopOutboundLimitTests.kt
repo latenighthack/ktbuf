@@ -16,7 +16,7 @@ import kotlin.time.Duration.Companion.seconds
 class DesktopOutboundLimitTests {
     private val isLinux = Platform.osFamily == OsFamily.LINUX
 
-    @Test fun limitIsThreeMiBOnLinuxAndTheProtobufLimitOnWindows() {
+    @Test fun limitIsTwoMiBOnLinuxAndTheProtobufLimitOnWindows() {
         val expected = if (isLinux) 2 * 1024 * 1024 else 16 * 1024 * 1024
         assertEquals(expected, desktopMaxOutboundWebSocketFrameBytes)
     }

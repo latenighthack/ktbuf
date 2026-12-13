@@ -9,3 +9,5 @@ build
 # Isolated Fullhouse paired-build state
 .fh/
 .artifacts/
+
+/tools/*/internal/pb/*.pb.go

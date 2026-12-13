@@ -471,7 +471,7 @@ func main() {
 	ver := goProtobufVersion()
 
 	write(filepath.Join(*root, "conformance/src/commonTest/kotlin/com/latenighthack/ktbuf/conformance/DeterministicGoldens.kt"),
-		render(header(ver, "conformance/src/commonMain/proto/deterministic.proto fixtures", "com.latenighthack.ktbuf.conformance", "DeterministicGoldens"),
+		render(header(ver, "conformance/src/commonTest/proto/deterministic.proto fixtures", "com.latenighthack.ktbuf.conformance", "DeterministicGoldens"),
 			finalize(deterministicGoldens())))
 
 	sg := statusConstants()

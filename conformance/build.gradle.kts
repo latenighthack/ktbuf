@@ -9,13 +9,9 @@ plugins {
 // Test-only module: it is deliberately not published, so it is absent from the
 // explicit publish list in .github/workflows/release.yml.
 
-// Shared generation tracks both executable contents and imported schemas.
 extra["protobufSourceDir"] = "src/commonMain/proto"
-// validation.proto imports buf/validate/validate.proto, which is proto2: it is an include only.
-extra["protobufValidate"] = true
-// wkt.proto tests the Timestamp/Duration helpers, which are opt-in generator output.
-extra["protobufWktHelpers"] = true
-extra["protobufIncludeDirs"] = listOf("src/protoInclude")
+extra["protobufTestSourceDir"] = "src/commonTest/proto"
+extra["protobufTestIncludeDirs"] = listOf("src/protoInclude")
 apply(from = rootProject.file("gradle/protobuf-codegen.gradle"))
 val generateProtoKotlin = tasks.named("generateProtoKotlin")
 
@@ -50,11 +46,12 @@ kotlin {
             dependencies {
                 implementation(libs.kotlinx.coroutines.core)
                 api(project(":library"))
-                implementation(project(":validate"))
             }
         }
         val commonTest by getting {
+            kotlin.srcDir(tasks.named("generateTestProtoKotlin"))
             dependencies {
+                implementation(project(":validate"))
                 implementation(libs.kotlin.test)
                 implementation(libs.kotlinx.coroutines.core)
                 implementation(libs.kotlinx.coroutines.test)

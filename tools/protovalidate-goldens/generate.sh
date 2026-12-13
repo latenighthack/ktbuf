@@ -16,10 +16,10 @@ mkdir -p internal/pb
 # google.golang.org/protobuf/types/known); buf/validate/validate.proto is the vendored include
 # and maps to the official generated Go package that protovalidate itself uses.
 PATH="$GOBIN_DIR:$PATH" "$PROTOC" \
-  -I "$ROOT/conformance/src/commonMain/proto" \
+  -I "$ROOT/conformance/src/commonTest/proto" \
   -I "$ROOT/conformance/src/protoInclude" \
   --go_out=internal/pb --go_opt=paths=source_relative \
   --go_opt=Mvalidation.proto=ktbuf.local/protovalidate-goldens/internal/pb \
   --go_opt=Mbuf/validate/validate.proto=buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go/buf/validate \
-  "$ROOT/conformance/src/commonMain/proto/validation.proto"
+  "$ROOT/conformance/src/commonTest/proto/validation.proto"
 go run . -root "$ROOT"

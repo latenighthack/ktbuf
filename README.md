@@ -156,20 +156,12 @@ with error 4317); the HTTP status and `grpc-status` headers of a rejected upgrad
   the config error is not one-off, can still see failures. The remedy is for the application to set `OPENSSL_CONF` to a
   sanitised configuration (for example an empty file) before the first connection; ktbuf honours it like any OpenSSL user.
 - *Linking ktbuf into a shared library (for example a plugin of a Qt application).* A Kotlin/Native `sharedLib` that includes
-  the Linux transport exports every symbol of the statically linked OpenSSL and libcurl by default: about 11,000 dynamic
-  symbols, of which roughly 4,000 are `SSL_*`/`EVP_*`/`BIO_*`/... and `curl_*` names (measured on linuxX64). If the host
-  process has loaded the system `libssl.so.3` (as Qt does) these names interpose each other. Link the library with
-  `-Wl,--exclude-libs,ALL`, which hides the symbols of every static archive and leaves only the `@CName` exports (8 dynamic
-  symbols in the check library, none of them OpenSSL or curl):
+  the Linux transport can expose statically linked OpenSSL and libcurl symbols to the host process. If the host
+  already loads the system OpenSSL, hide static archive symbols when linking the shared library.
 
   ```kotlin
   kotlin.linuxX64().binaries.sharedLib { linkerOpts("-Wl,--exclude-libs,ALL") }   // and linuxArm64()
   ```
-
-  ktbuf cannot set this itself because the final link belongs to the consuming project. `desktop-shared-check/` and
-  `scripts/check-desktop-shared-library.sh <linuxX64|linuxArm64> [image]` build such a library, verify the exported symbols
-  and load it from a C host that already loaded and used the system `libssl.so.3`, then run a plain `ws://` stream, an
-  HTTPS unary call and a WSS stream (verified on Ubuntu 24.04 and Fedora 41).
 
 **Windows certificates and proxies.** Certificates are verified against the Windows certificate store and requests use
 the system proxy (WinHTTP settings). No configuration is needed.
@@ -265,7 +257,7 @@ imported `.proto` invalidates the cached output.
 `google/protobuf/timestamp.proto` and `duration.proto` are generated like any other schema, into package
 `com.google.protobuf` (their `java_package`). To get them, put copies at `google/protobuf/timestamp.proto` and
 `google/protobuf/duration.proto` under your proto source directory (this repository vendors them in
-`conformance/src/commonMain/proto/google/protobuf`), or pass them to `protoc` explicitly from its `include` directory.
+`conformance/src/commonTest/proto/google/protobuf`), or pass them to `protoc` explicitly from its `include` directory.
 Helpers are opt-in: with the generator parameter `wkt_helpers=true` (`--kt_opt=wkt_helpers=true`, or
 `extra["protobufWktHelpers"] = true` before applying `gradle/protobuf-codegen.gradle`; combine with other options as
 `--kt_opt=validate=true,wkt_helpers=true`), for exactly those two files `protoc-gen-kt` also writes `*.wkt.kt` with `toEpochMillis`, `ofEpochMillis`,
@@ -1363,13 +1355,12 @@ val updated = RootMessage.fromByteArray(original.toByteArray().applyChanges(patc
 | `validate/` | Runtime for generated `buf.validate` code, `ktbuf-validate` (published). |
 | `server/` | Ktor server (published). |
 | `test/` | Test helpers (published). |
-| `conformance/` | Unpublished. Generated code from the conformance, deterministic, validation and well-known-type protos, checked against Python and Go goldens on every target. |
-| `android-consumer/` | Unpublished Android app that checks the published API compiles and packages at `minSdk` 24. |
+| `conformance/` | Shared RPC fixtures in `commonMain`. Generated validation, deterministic encoding and time fixtures stay in `commonTest`. |
+| `android-consumer/` | Unpublished Android app that checks the local API compiles and packages at `minSdk` 24. |
 | `tools/` | Python scripts that regenerate the golden byte fixtures using the reference protobuf runtime (see `tools/README.md`). |
 | `tools/go-goldens/` | Go module that generates the deterministic-encoding and `google.rpc.Status` goldens with Go's protobuf. |
 | `tools/protovalidate-goldens/` | Go module that generates the `buf.validate` goldens with Go protovalidate. |
 | `scripts/` | Validation scripts used by CI. |
-| `review/` | Dated correctness and security review reports (historical). |
 
 ### Running tests
 
@@ -1393,9 +1384,8 @@ throwaway test CA inside the container. On Linux and Windows hosts the HTTPS/WSS
 
 ### Generator development
 
-The generator pin `protocGenKt` identifies the reviewed source revision (a full commit SHA, enforced by
-`scripts/test-validation-gates.py`). Its commits and the runtime commits must both be available before running remote
-validation; workspace overrides allow local paired verification before any push.
+The generator pin `protocGenKt` is a full commit SHA. Both repositories' commits must be available for remote
+validation. Workspace overrides allow local paired verification before pushing.
 
 When the pinned revision is also a tagged protoc-gen-kt release, `go install …@<sha>` reports the tag (for example
 `v0.2.0`) instead of a pseudo-version. Set `protocGenKtTag` to that tag so the generation task's version check accepts
@@ -1423,7 +1413,6 @@ uses the `com.vanniktech.maven.publish` plugin against the Maven Central portal.
 1. Bump `version` in `build.gradle.kts`, update the dependency snippets in this README, and merge to `main`. If the
    generator pin changed, push the protoc-gen-kt commit (and tag it) first, and update `protocGenKtTag` if tagged. The **Runtime and generated consumers** workflow
    (`.github/workflows/gradle.yml`) runs on every push and pull request. It:
-   - checks that CI and release still include every required test target (`scripts/test-validation-gates.py`);
    - runs the runtime, patch and transport tests on JVM, Android, JS, Linux x64, Windows, macOS and iOS, and on Linux arm64
      by linking the test executables on an x64 runner and running them on an arm64 runner
      (`scripts/run-native-test-binaries.sh`; Kotlin/Native has no Linux arm64 build host);

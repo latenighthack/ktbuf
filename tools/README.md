@@ -24,7 +24,7 @@ golden as a self-check.
 
 `go-goldens` is a separate Go module (own `go.mod`/`go.sum`). It marshals with Go's
 `google.golang.org/protobuf` using `proto.MarshalOptions{Deterministic: true}`, using
-checked-in generated code in `go-goldens/internal/pb` and `genproto` for Status and
+locally generated code in `go-goldens/internal/pb` and `genproto` for Status and
 ErrorInfo. Every golden is re-parsed and compared with `proto.Equal` as a self-check, and
 the output is byte-stable across runs.
 
@@ -65,5 +65,5 @@ direction.
 Run `PROTOC=/path/to/protoc tools/protovalidate-goldens/generate.sh` after changing `validation.proto` or
 `cases.go`. The fixtures in `cases.go` are written as field maps (`M{...}`) and applied by reflection; every case
 the author marks valid is asserted to produce no Go violations, everything else is whatever Go reports.
-`internal/pb` is generated (checked in) from `validation.proto`; `buf/validate/validate.proto` is the vendored copy
+`internal/pb` is regenerated locally from `validation.proto`; `buf/validate/validate.proto` is the vendored copy
 in `conformance/src/protoInclude` and maps to the official Go package `buf.build/gen/go/bufbuild/protovalidate`.
