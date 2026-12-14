@@ -88,7 +88,17 @@ jobs:
       if: matrix.tls == 'windows'
       shell: pwsh
       run: Import-Certificate -FilePath rpc\build\test-tls\ca.pem -CertStoreLocation Cert:\LocalMachine\Root
+    - name: Verify Go transport and generated Kotlin client
+      if: matrix.target == ':server:test'
+      run: |
+        go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.11
+        go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.6.1
+        scripts/generate-go-conformance.sh
+        git diff --exit-code -- go/internal/conformance
+        (cd go && go test -race ./... && go vet ./...)
+        scripts/test-go-interop.sh --console=plain --stacktrace
     - name: Run platform regressions
+      if: matrix.target != ':server:test'
       run: ./gradlew ${{ matrix.target }} --console=plain --stacktrace
     - name: Upload test evidence
       if: always()

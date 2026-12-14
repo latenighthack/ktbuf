@@ -1245,6 +1245,8 @@ The protocol is simple enough to implement anywhere protobuf and WebSockets are 
 
 ## Relationship to gRPC
 
+[The ktbuf Go server](go/README.md) serves the ktbuf protocol from standard generated grpc-go services.
+
 KtBuf borrows gRPC's *vocabulary* (`.proto` services, the `Codes` numbering, the `grpc-status` header name and names
 like `GrpcService` and `GrpcRequestContext`), but **not its wire protocol**.
 

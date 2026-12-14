@@ -38,3 +38,8 @@ dependencies {
 mavenPublishing {
     coordinates("com.latenighthack.ktbuf", "ktbuf-server", version.toString())
 }
+
+// A fixture build changes the test input and must rerun the interop test.
+tasks.test {
+    inputs.property("goConformance", providers.environmentVariable("KTBUF_GO_CONFORMANCE").orElse(""))
+}
