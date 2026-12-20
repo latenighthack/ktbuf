@@ -4,7 +4,6 @@ import com.latenighthack.ktbuf.net.*
 import com.latenighthack.ktbuf.proto.*
 import kotlinx.cinterop.*
 import kotlinx.coroutines.*
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import platform.Foundation.*
@@ -103,14 +102,15 @@ actual class HttpRpcClient actual constructor(private val serverPath: String, pr
                 setValue("$RPC_STREAM_PROTOCOL, $RPC_STATUS_DETAILS_PROTOCOL", forHTTPHeaderField = "Sec-WebSocket-Protocol")
             }
             val ready = CompletableDeferred<Unit>()
-            val inbound = Channel<ByteArray>(64)
+            val byteLimit = com.latenighthack.ktbuf.ProtobufLimits().maxMessageBytes.toLong()
+            // The next receiveMessage is only issued once a frame fits here, so a slow caller stops NSURLSession reading
+            // and TCP pushes back on the server.
+            val inbound = RpcInboundBuffer(byteLimit)
             val active = AtomicReference(true)
             val selectedProtocol = AtomicReference<String?>(null)
             val terminal = AtomicReference<Throwable?>(null)
             val closeStatus = AtomicReference<Status?>(null)
             val statusMarker = AtomicReference<String?>(null)
-            val queuedBytes = AtomicReference(0L)
-            val byteLimit = com.latenighthack.ktbuf.ProtobufLimits().maxMessageBytes.toLong()
             lateinit var task: NSURLSessionWebSocketTask
             lateinit var receiveNext: () -> Unit
             fun failure(code: Codes, message: String, cause: Throwable? = null) = RpcResponseException(url, "WS", code, message, cause)
@@ -154,28 +154,27 @@ actual class HttpRpcClient actual constructor(private val serverPath: String, pr
                             val cause = socketError(error)
                             stop(if (cause is kotlinx.coroutines.channels.ClosedReceiveChannelException) null else cause)
                         } else {
-                            val result = runCatching {
+                            val result = runCatching<ByteArray?> {
                                 val text = message?.string
                                 if (message?.data == null && text != null && statusMarker.value == null && RpcStatusDetails.isMarker(text)) {
                                     // One status marker may precede the error close; the next frame must be the close.
                                     statusMarker.value = text
-                                    return@runCatching
+                                    return@runCatching null
                                 }
                                 if (statusMarker.value != null) throw failure(Codes.INVALID_ARGUMENT, "RPC frame after status marker")
                                 val data = message?.data ?: throw failure(Codes.INVALID_ARGUMENT, "Expected a binary RPC response")
                                 val bytes = data.toByteArray()
-                                val previous = queuedBytes.getAndUpdate { this + bytes.size }
-                                if (bytes.size > byteLimit || previous + bytes.size > byteLimit) {
-                                    queuedBytes.getAndUpdate { this - bytes.size }
-                                    throw failure(Codes.RESOURCE_EXHAUSTED, "RPC response queue exceeds byte limit")
-                                }
-                                if (!inbound.trySend(bytes).isSuccess) {
-                                    queuedBytes.getAndUpdate { this - bytes.size }
-                                    throw failure(Codes.RESOURCE_EXHAUSTED, "RPC response queue is full")
-                                }
+                                if (bytes.size > byteLimit) throw failure(Codes.RESOURCE_EXHAUSTED, "RPC frame exceeds byte limit")
+                                bytes
                             }
-                            if (result.isFailure) { stop(result.exceptionOrNull()); task.cancel() }
-                            else receiveNext()
+                            val bytes = result.getOrNull()
+                            when {
+                                result.isFailure -> { stop(result.exceptionOrNull()); task.cancel() }
+                                bytes == null || inbound.offer(bytes) -> receiveNext()
+                                // Full: wait for the caller to make room before asking for the next message. The wait
+                                // ends (without receiving again) when the call ends and closes `inbound`.
+                                else -> launch { if (inbound.send(bytes)) receiveNext() }
+                            }
                         }
                     }
                 }
@@ -187,7 +186,7 @@ actual class HttpRpcClient actual constructor(private val serverPath: String, pr
                 continuation.invokeOnCancellation { task.cancel() }
             }
             val stream = object : RpcServerStream {
-                override suspend fun receive(): ByteArray = inbound.receive().also { queuedBytes.getAndUpdate { this - it.size } }
+                override suspend fun receive(): ByteArray = inbound.receive()
                 override suspend fun send(bytes: ByteArray) {
                     ready.await()
                     sending.withLock {

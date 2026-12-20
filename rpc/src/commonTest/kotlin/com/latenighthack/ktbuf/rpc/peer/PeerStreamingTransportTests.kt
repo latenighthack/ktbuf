@@ -351,4 +351,34 @@ class PeerStreamingTransportTests {
             }, {})
         } finally { client.closeAndJoin() }
     }
+
+    private suspend fun slowlyDrainCountedBurst(id: String, count: Int, size: Int) {
+        val client = HttpRpcClient(peerUrl())
+        try {
+            client.serverStreamingCall(method("Burst", id, mapOf("count" to "$count", "size" to "$size")), {
+                delay(300) // Let the burst back up behind the client's flow control before reading anything.
+                var expected = 1
+                try {
+                    while (true) {
+                        val frame = receive()
+                        assertEquals(size, frame.size)
+                        val number = frame.take(4).fold(0) { acc, byte -> (acc shl 8) or (byte.toInt() and 0xff) }
+                        assertEquals(expected++, number)
+                        if (number % 64 == 0) delay(2)
+                    }
+                } catch (_: ClosedReceiveChannelException) {}
+                assertEquals(count + 1, expected)
+            }, {})
+        } finally { client.closeAndJoin() }
+    }
+
+    @Test fun burstFarBeyondTheFrameQueueIsFlowControlled() = peerTest(60.seconds) {
+        // 2000 frames against a 64-frame inbound queue: the transport stops reading instead of failing the call.
+        slowlyDrainCountedBurst("ds-flood", 2000, 64)
+    }
+
+    @Test fun burstBeyondTheByteBudgetIsFlowControlled() = peerTest(60.seconds) {
+        // 24 MiB against the 16 MiB inbound byte budget (and within the 32 MiB browser buffer).
+        slowlyDrainCountedBurst("ds-floodbytes", 24, 1024 * 1024)
+    }
 }

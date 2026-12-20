@@ -3,7 +3,6 @@ package com.latenighthack.ktbuf.rpc
 import com.latenighthack.ktbuf.net.*
 import com.latenighthack.ktbuf.proto.*
 import kotlinx.coroutines.*
-import kotlinx.coroutines.channels.Channel
 import org.khronos.webgl.ArrayBuffer
 import org.khronos.webgl.Int8Array
 import org.w3c.dom.WebSocket
@@ -43,11 +42,18 @@ actual class HttpRpcClient actual constructor(private val serverPath: String, pr
             ?: throw RpcResponseException(method.toPath(""), "POST", Codes.DEADLINE_EXCEEDED, "Call exceeded ${timeout} ms")
     }
 
+    /**
+     * Flow control. A browser `WebSocket` delivers every message as it arrives and cannot be paused, so inbound frames are
+     * buffered up to [JS_INBOUND_BUFFER_BYTES] (twice the message limit) and [JS_INBOUND_BUFFER_FRAMES]; a consumer that
+     * falls further behind fails the call with RESOURCE_EXHAUSTED. On Node the `ws` socket is paused while more than
+     * [NODE_PAUSE_FRAMES] frames or [NODE_PAUSE_BYTES] bytes are unread, which stops reading the TCP socket and pushes back
+     * on the server; the larger hard bounds only absorb frames `ws` had already parsed when it paused.
+     */
     private class WebSocketServerStream(private val socket: WebSocket, private val errorUrl: String) : RpcServerStream {
-        private val inbound = Channel<ByteArray>(64)
-        private val ready = CompletableDeferred<Unit>()
         private val byteLimit = com.latenighthack.ktbuf.ProtobufLimits().maxMessageBytes
-        private var queuedBytes = 0
+        private val inbound = RpcInboundBuffer(JS_INBOUND_BUFFER_BYTES, JS_INBOUND_BUFFER_FRAMES)
+        private val ready = CompletableDeferred<Unit>()
+        private var paused = false
         private var outboundClosed = false
         private var failure: Throwable? = null
         private var statusMarker: String? = null
@@ -95,28 +101,48 @@ actual class HttpRpcClient actual constructor(private val serverPath: String, pr
                 else if (!(js("data instanceof ArrayBuffer") as Boolean)) fail(error(Codes.INVALID_ARGUMENT, "Expected a binary RPC response"))
                 else {
                     val bytes = Int8Array(data as ArrayBuffer).unsafeCast<ByteArray>()
-                    if (bytes.size > byteLimit - queuedBytes) fail(error(Codes.RESOURCE_EXHAUSTED, "RPC response queue exceeds byte limit"))
-                    else {
-                        queuedBytes += bytes.size
-                        if (!inbound.trySend(bytes).isSuccess) {
-                            queuedBytes -= bytes.size
-                            if (!inbound.isClosedForSend) fail(error(Codes.RESOURCE_EXHAUSTED, "RPC response queue is full"))
-                        }
+                    if (bytes.size > byteLimit) fail(error(Codes.RESOURCE_EXHAUSTED, "RPC frame exceeds byte limit"))
+                    else if (!inbound.offer(bytes)) {
+                        if (!inbound.isClosed) fail(error(Codes.RESOURCE_EXHAUSTED, "RPC response buffer exceeds the WebSocket buffer limit"))
+                    } else if (isNode && !paused && shouldPause()) {
+                        paused = true
+                        socket.asDynamic().pause()
                     }
                 }
             }
         }
         suspend fun awaitOpen() { ready.await() }
-        override suspend fun receive(): ByteArray = inbound.receive().also { queuedBytes -= it.size }
+        private fun shouldPause() = inbound.queuedFrames >= NODE_PAUSE_FRAMES || inbound.queuedBytes >= NODE_PAUSE_BYTES
+        override suspend fun receive(): ByteArray = inbound.receive().also {
+            if (paused && !shouldPause()) {
+                paused = false
+                socket.asDynamic().resume()
+            }
+        }
         private fun checkWritable() {
             failure?.let { throw it }
             if (socket.readyState.toInt() != 1) throw error(Codes.UNAVAILABLE, "WebSocket is not open")
             check(!outboundClosed) { "Request stream is closed" }
         }
+        /**
+         * Neither WebSocket API reports when its send buffer drains, and a browser closes the socket if that buffer
+         * overflows, so wait (polling `bufferedAmount`) until it is below [JS_OUTBOUND_HIGH_WATER_BYTES] or empty. A
+         * server applying backpressure then slows the sender down instead of ending the call.
+         */
+        private suspend fun awaitOutboundRoom(size: Int) {
+            var pause = 1L
+            while (true) {
+                checkWritable()
+                val buffered = socket.bufferedAmount.toDouble()
+                if (buffered == 0.0 || buffered + size <= JS_OUTBOUND_HIGH_WATER_BYTES) return
+                delay(pause)
+                pause = (pause * 2).coerceAtMost(10L)
+            }
+        }
         override suspend fun send(bytes: ByteArray) {
             ready.await(); checkWritable()
-            val pendingBytes = socket.bufferedAmount.toDouble()
-            if (bytes.size > byteLimit || pendingBytes + bytes.size > byteLimit) throw error(Codes.RESOURCE_EXHAUSTED, "RPC outgoing queue exceeds byte limit")
+            if (bytes.size > byteLimit) throw error(Codes.RESOURCE_EXHAUSTED, "RPC frame exceeds byte limit")
+            awaitOutboundRoom(bytes.size)
             socket.send(bytes.unsafeCast<Int8Array>())
         }
         override suspend fun closeOutbound() {
@@ -124,6 +150,7 @@ actual class HttpRpcClient actual constructor(private val serverPath: String, pr
             if (outboundClosed) return
             checkWritable()
             if (socket.protocol != RPC_STREAM_PROTOCOL) throw error(Codes.UNIMPLEMENTED, "Peer does not support request half-close")
+            awaitOutboundRoom(RPC_REQUESTS_END.length)
             socket.send(RPC_REQUESTS_END)
             outboundClosed = true
         }
@@ -174,3 +201,12 @@ actual class HttpRpcClient actual constructor(private val serverPath: String, pr
         }
     }
 }
+
+/** Hard bounds on unread inbound frames; only a browser consumer can reach them (Node pauses first). */
+private const val JS_INBOUND_BUFFER_BYTES = 2L * MAX_RPC_MESSAGE_BYTES
+private const val JS_INBOUND_BUFFER_FRAMES = 1 shl 16
+/** Node pauses its `ws` socket at these unread amounts and resumes below them. */
+private const val NODE_PAUSE_FRAMES = 64
+private const val NODE_PAUSE_BYTES = MAX_RPC_MESSAGE_BYTES / 2
+/** Bytes queued in the WebSocket's send buffer before a stream send waits. */
+private const val JS_OUTBOUND_HIGH_WATER_BYTES = 1024.0 * 1024.0

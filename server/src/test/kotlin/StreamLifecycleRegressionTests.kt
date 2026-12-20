@@ -44,20 +44,23 @@ class StreamLifecycleRegressionTests {
         } finally { server.stop() }
     }
 
-    @Test fun responseQueueOverflowFailsExplicitly() = runBlocking<Unit> {
+    @Test fun slowConsumerIsFlowControlledInsteadOfFailing() = runBlocking<Unit> {
+        // 1000 frames against the client's 64-frame queue: the client stops reading the socket until the consumer catches
+        // up, and every response arrives in order (this used to fail the call with RESOURCE_EXHAUSTED).
         val server=TestServer(); server.start { routing { webSocket("/api/lifecycle.Test/Flood") {
-            repeat(1000) { send(byteArrayOf(8,1)) }
+            for (i in 1..1000) send(byteArrayOf(8, (i and 0x7f).toByte()))
             close(CloseReason(CloseReason.Codes.NORMAL,""))
         } } }
         try {
-            val failure=runCatching { withTimeout(3000) {
+            val received=mutableListOf<Int>()
+            withTimeout(15_000) {
                 HttpRpcClient(server.serverUrl).serverStreamingCall(RpcMethodSpecifier("lifecycle","Test","Flood"), {
                     delay(250)
-                    while(true) receive()
+                    try { while(true) { received += receive()[1].toInt(); if (received.size % 64 == 0) delay(2) } }
+                    catch (_: kotlinx.coroutines.channels.ClosedReceiveChannelException) {}
                 },{})
-            } }.exceptionOrNull()
-            assertTrue(failure is RpcResponseException,"overflow must fail rather than drop responses: $failure")
-            assertEquals(Codes.RESOURCE_EXHAUSTED,failure.code)
+            }
+            assertEquals((1..1000).map { it and 0x7f },received)
         } finally { server.stop() }
     }
 }

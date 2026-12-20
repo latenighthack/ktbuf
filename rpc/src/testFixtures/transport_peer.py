@@ -151,7 +151,15 @@ class Peer(BaseHTTPRequestHandler):
         self.close_connection = True
         try:
             if parsed.path.endswith("/Burst"):
-                for number in range(1, 33): self.frame(2, bytes([number]))
+                # Default: 32 one-byte frames. With `count` (and optional `size`): `count` frames, each a 4-byte big-endian
+                # sequence number padded to `size` bytes, written as fast as the client's TCP window allows.
+                query = parse_qs(parsed.query)
+                if "count" in query:
+                    size = int(query.get("size", ["4"])[0])
+                    for number in range(1, int(query["count"][0]) + 1):
+                        self.frame(2, struct.pack("!I", number) + bytes(max(0, size - 4)))
+                else:
+                    for number in range(1, 33): self.frame(2, bytes([number]))
                 self.frame(8, struct.pack("!H", 1000))
             elif parsed.path.endswith("/Large"):
                 self.frame(2, bytes(int(parse_qs(parsed.query).get("size", ["1"])[0])))

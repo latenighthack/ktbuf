@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"time"
 
 	ktbuf "github.com/latenighthack/ktbuf/go"
 	pb "github.com/latenighthack/ktbuf/go/internal/conformance"
@@ -50,6 +51,15 @@ func (Service) ServerStream(request *pb.AllTypes, stream grpc.ServerStreamingSer
 	if request.GetFString() == "details" {
 		return statusWithDetails(codes.FailedPrecondition, "Go status details")
 	}
+	if request.GetFString() == "burst" {
+		// Flow-control fixture: FInt32 responses numbered from 1, written as fast as the client accepts them.
+		for i := int32(1); i <= request.GetFInt32(); i++ {
+			if err := stream.Send(&pb.AllTypes{FInt32: i, FBytes: request.GetFBytes()}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
 	for i := int32(1); i <= 3; i++ {
 		if err := stream.Send(&pb.AllTypes{FInt32: request.GetFInt32() + i}); err != nil {
 			return err
@@ -59,7 +69,7 @@ func (Service) ServerStream(request *pb.AllTypes, stream grpc.ServerStreamingSer
 }
 
 func (Service) ClientStream(stream grpc.ClientStreamingServer[pb.AllTypes, pb.AllTypes]) error {
-	var sum int32
+	var sum, count int32
 	for {
 		request, err := stream.Recv()
 		if errors.Is(err, io.EOF) {
@@ -68,7 +78,17 @@ func (Service) ClientStream(stream grpc.ClientStreamingServer[pb.AllTypes, pb.Al
 		if err != nil {
 			return err
 		}
+		count++
 		sum += request.GetFInt32()
+		if request.GetFString() == "slow" {
+			// Flow-control fixture: requests numbered from 1, consumed slower than the client sends them.
+			if request.GetFInt32() != count {
+				return status.Errorf(codes.DataLoss, "request %d arrived as %d", count, request.GetFInt32())
+			}
+			if count%16 == 0 {
+				time.Sleep(time.Millisecond)
+			}
+		}
 	}
 }
 

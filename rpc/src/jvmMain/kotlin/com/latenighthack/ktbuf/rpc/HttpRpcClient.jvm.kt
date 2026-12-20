@@ -3,7 +3,6 @@ package com.latenighthack.ktbuf.rpc
 import com.latenighthack.ktbuf.net.*
 import com.latenighthack.ktbuf.proto.*
 import kotlinx.coroutines.*
-import kotlinx.coroutines.channels.Channel
 import okhttp3.*
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -110,11 +109,11 @@ actual class HttpRpcClient actual constructor(private val serverPath: String, pr
         readyCallback: () -> Unit
     ) = lifecycle.call {
         coroutineScope {
-            val inbound = Channel<ByteArray>(64)
-            val ready = CompletableDeferred<Unit>()
-            val queuedBytes = java.util.concurrent.atomic.AtomicLong()
-            val transportFailure = java.util.concurrent.atomic.AtomicReference<Throwable?>()
             val byteLimit = com.latenighthack.ktbuf.ProtobufLimits().maxMessageBytes.toLong()
+            // Bounded by frames and bytes; onMessage waits for room instead of failing the call (see onMessage).
+            val inbound = RpcInboundBuffer(byteLimit)
+            val ready = CompletableDeferred<Unit>()
+            val transportFailure = java.util.concurrent.atomic.AtomicReference<Throwable?>()
             var outboundClosed = false
             var halfCloseSupported = false
             val sending = kotlinx.coroutines.sync.Mutex()
@@ -139,14 +138,32 @@ actual class HttpRpcClient actual constructor(private val serverPath: String, pr
                 if (!ready.isCompleted) ready.completeExceptionally(cause ?: error(Codes.UNAVAILABLE, "Socket closed before opening"))
                 inbound.close(cause)
             }
+            /**
+             * OkHttp closes the socket when its outgoing queue would exceed 16 MiB, and has no drain callback. Wait (polling)
+             * until the queue is below [OUTBOUND_QUEUE_HIGH_WATER_BYTES] or empty, so a burst of requests to a server that
+             * is applying backpressure waits instead of killing the stream. An empty queue always admits one frame of up
+             * to the 16 MiB message limit.
+             */
+            suspend fun awaitOutboundRoom(webSocket: WebSocket, size: Long) {
+                var pause = 1L
+                while (true) {
+                    val queued = webSocket.queueSize()
+                    if (queued == 0L || queued + size <= OUTBOUND_QUEUE_HIGH_WATER_BYTES) return
+                    transportFailure.get()?.let { throw it }
+                    if (inbound.isClosed) return  // The call has ended; OkHttp rejects the send below.
+                    delay(pause)
+                    pause = (pause * 2).coerceAtMost(10L)
+                }
+            }
             val stream = object : RpcServerStream {
-                override suspend fun receive(): ByteArray = inbound.receive().also { queuedBytes.addAndGet(-it.size.toLong()) }
+                override suspend fun receive(): ByteArray = inbound.receive()
                 override suspend fun send(bytes: ByteArray) {
                     ready.await()
                     sending.lock()
                     try {
                         check(!outboundClosed) { "Request stream is closed" }
                         if (bytes.size > byteLimit) throw error(Codes.RESOURCE_EXHAUSTED, "RPC frame exceeds byte limit")
+                        awaitOutboundRoom(checkNotNull(socket), bytes.size.toLong())
                         if (!checkNotNull(socket).send(bytes.toByteString())) throw transportFailure.get() ?: error(Codes.UNAVAILABLE, "WebSocket rejected the outgoing message")
                     } finally { sending.unlock() }
                 }
@@ -156,6 +173,7 @@ actual class HttpRpcClient actual constructor(private val serverPath: String, pr
                         if (!outboundClosed) {
                             ready.await()
                             if (!halfCloseSupported) throw error(Codes.UNIMPLEMENTED, "Peer does not support request half-close")
+                            awaitOutboundRoom(checkNotNull(socket), RPC_REQUESTS_END.length.toLong())
                             if (!checkNotNull(socket).send(RPC_REQUESTS_END)) throw transportFailure.get() ?: error(Codes.UNAVAILABLE, "WebSocket rejected request half-close")
                             outboundClosed = true
                         }
@@ -185,20 +203,13 @@ actual class HttpRpcClient actual constructor(private val serverPath: String, pr
                         response?.body?.close()
                     }
                     override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
-                        if (inbound.isClosedForSend) return
+                        if (inbound.isClosed) return
                         if (statusMarker != null) { fail(webSocket, error(Codes.INVALID_ARGUMENT, "Binary RPC frame after status marker")); return }
-                        val count = bytes.size.toLong()
-                        if (count > byteLimit) { fail(webSocket, error(Codes.RESOURCE_EXHAUSTED, "RPC frame exceeds byte limit")); return }
-                        val reserved = queuedBytes.addAndGet(count)
-                        if (reserved > byteLimit) {
-                            queuedBytes.addAndGet(-count)
-                            fail(webSocket, error(Codes.RESOURCE_EXHAUSTED, "RPC response queue exceeds byte limit"))
-                            return
-                        }
-                        if (!inbound.trySend(bytes.toByteArray()).isSuccess) {
-                            queuedBytes.addAndGet(-count)
-                            if (!inbound.isClosedForSend) fail(webSocket, error(Codes.RESOURCE_EXHAUSTED, "RPC response queue is full"))
-                        }
+                        if (bytes.size > byteLimit) { fail(webSocket, error(Codes.RESOURCE_EXHAUSTED, "RPC frame exceeds byte limit")); return }
+                        // Flow control. This runs on the socket's own reader thread, so waiting here for the caller to
+                        // make room stops OkHttp reading the socket and TCP pushes back on the server. The wait ends as
+                        // soon as the call ends: fail, finish, closeInbound and the final cancel all close `inbound`.
+                        runBlocking { inbound.send(bytes.toByteArray()) }
                     }
                     override fun onMessage(webSocket: WebSocket, text: String) {
                         // One status marker may precede the error close; any other text is a protocol error.
@@ -231,3 +242,6 @@ private fun ResponseBody.boundedBytes(): ByteArray {
     }
     return output.toByteArray()
 }
+
+/** Outgoing bytes OkHttp may hold before a stream send waits (OkHttp itself closes the socket past 16 MiB). */
+private const val OUTBOUND_QUEUE_HIGH_WATER_BYTES = 1L * 1024 * 1024

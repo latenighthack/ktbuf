@@ -11,7 +11,7 @@ class NodeWebSocketRegressionTests {
     private class Peer(val http:dynamic,val sockets:dynamic,val url:String,val opened:CompletableDeferred<Unit>,val closed:CompletableDeferred<Unit>,val headers:MutableMap<String,String>) {
         fun stop() { sockets.clients.forEach { connection:dynamic -> connection.terminate() }; sockets.close(); http.close() }
     }
-    private suspend fun peer(burst:Int=0):Peer = suspendCancellableCoroutine { continuation ->
+    private suspend fun peer(burst:Int=0, frameBytes:Int=1):Peer = suspendCancellableCoroutine { continuation ->
         val httpModule=js("require('http')")
         val server=httpModule.createServer()
         val options=js("({})"); options.server=server
@@ -28,7 +28,7 @@ class NodeWebSocketRegressionTests {
             })
             if (burst>0) {
                 val bufferConstructor=js("require('buffer').Buffer")
-                repeat(burst) { index -> val values=arrayOf(index+1); connection.send(bufferConstructor.from(values)) }
+                repeat(burst) { index -> connection.send(bufferConstructor.alloc(frameBytes, (index+1) and 0xff)) }
                 connection.close(1000,"")
             }
         })
@@ -65,17 +65,37 @@ class NodeWebSocketRegressionTests {
             } finally {peer.stop()}
         }
     }
-    @Test fun queuedResponseOverflowFailsExplicitly() = runTest(timeout=8.seconds) {
+    @Test fun slowConsumerPausesTheSocketInsteadOfFailing() = runTest(timeout=20.seconds) {
         if (!isNode) return@runTest
         withContext(Dispatchers.Default) {
-            val peer=peer(128)
+            // Far more than the 64 frames Node buffers before pausing `ws`; every frame arrives, in order.
+            val peer=peer(2000)
             try {
-                val error=assertFailsWith<RpcResponseException> { withTimeout(1500) {
+                val values=mutableListOf<Int>()
+                withTimeout(15_000) {
                     HttpRpcClient(peer.url).serverStreamingCall(RpcMethodSpecifier("p","S","M"), {
-                        delay(100); while(true) receive()
+                        delay(100)
+                        try { while(true) { values.add(receive()[0].toInt() and 0xff); if (values.size % 64 == 0) delay(5) } } catch (_:ClosedReceiveChannelException) {}
                     },{})
-                } }
-                assertEquals(Codes.RESOURCE_EXHAUSTED,error.code)
+                }
+                assertEquals((1..2000).map { it and 0xff },values)
+            } finally {peer.stop()}
+        }
+    }
+    @Test fun burstBeyondTheHardBufferLimitNeedsThePause() = runTest(timeout=30.seconds) {
+        if (!isNode) return@runTest
+        withContext(Dispatchers.Default) {
+            // 48 MiB is more than the 32 MiB hard buffer bound, so this only passes if the `ws` socket is really paused.
+            val peer=peer(48, 1024*1024)
+            try {
+                val values=mutableListOf<Int>()
+                withTimeout(25_000) {
+                    HttpRpcClient(peer.url).serverStreamingCall(RpcMethodSpecifier("p","S","M"), {
+                        delay(500)
+                        try { while(true) { val frame=receive(); assertEquals(1024*1024,frame.size); values.add(frame[0].toInt()) } } catch (_:ClosedReceiveChannelException) {}
+                    },{})
+                }
+                assertEquals((1..48).toList(),values)
             } finally {peer.stop()}
         }
     }

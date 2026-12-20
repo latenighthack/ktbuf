@@ -7,7 +7,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
-	"sync/atomic"
+	"sync"
 	"time"
 
 	"github.com/coder/websocket"
@@ -20,6 +20,10 @@ import (
 const (
 	streamProtocol = "ktbuf.stream.v1"
 	requestsEnd    = "ktbuf.requests.end"
+	// Requests read from the socket but not yet received by the handler. When either bound is reached the reader stops
+	// reading the socket until the handler catches up, so TCP flow control pushes back on the client.
+	pendingRequestMessages = 64
+	pendingRequestBytes    = 2 * defaultMaxMessageBytes
 )
 
 func (s *Server) serveStream(w http.ResponseWriter, r *http.Request, ctx context.Context, call route) {
@@ -55,9 +59,16 @@ func (s *Server) serveStream(w http.ResponseWriter, r *http.Request, ctx context
 	defer stopSocket()
 	handlerContext, cancelHandler := context.WithCancelCause(authContext)
 	defer cancelHandler(nil)
+	// The reader blocks while the handler has not drained its input (flow control). These waits end when the
+	// handler is cancelled or has returned, so a blocked reader never outlives the call.
+	waitContext, stopWaiting := context.WithCancel(socketContext)
+	defer stopWaiting()
+	stopAfterHandler := context.AfterFunc(handlerContext, stopWaiting)
+	defer stopAfterHandler()
 	stream := &serverStream{
-		ctx: handlerContext, socketContext: socketContext, conn: conn, desc: call.stream,
-		maxBytes: s.maxMessageBytes, incoming: make(chan []byte, 64),
+		ctx: handlerContext, socketContext: socketContext, waitContext: waitContext, conn: conn, desc: call.stream,
+		maxBytes: s.maxMessageBytes, incoming: make(chan []byte, pendingRequestMessages),
+		pending: newByteBudget(int64(max(pendingRequestBytes, s.maxMessageBytes))),
 	}
 	conn.SetReadLimit(-1) // readMessage applies our limit and preserves the ktbuf status code.
 	readerDone := make(chan struct{})
@@ -84,6 +95,8 @@ func (s *Server) serveStream(w http.ResponseWriter, r *http.Request, ctx context
 	if err == nil && !call.stream.ServerStreams && stream.sent != 1 {
 		err = status.Error(codes.DataLoss, "Expected exactly one RPC response")
 	}
+	// The outcome is fixed; release a reader that is waiting for the handler to drain its input.
+	stopWaiting()
 	finishStream(conn, upgrade.conn, details, err)
 	stopSocket()
 	<-readerDone
@@ -138,11 +151,12 @@ func finishStream(conn *websocket.Conn, transport net.Conn, details bool, err er
 type serverStream struct {
 	ctx           context.Context
 	socketContext context.Context
+	waitContext   context.Context // Ends the reader's flow-control waits.
 	conn          *websocket.Conn
 	desc          *grpc.StreamDesc
 	maxBytes      int
 	incoming      chan []byte
-	queued        atomic.Int64
+	pending       *byteBudget // Bytes in incoming.
 	sent          int
 	failure       error // SendMsg and its final status are read on the send side.
 }
@@ -190,7 +204,7 @@ func (s *serverStream) RecvMsg(dst any) error {
 		if !open {
 			return io.EOF
 		}
-		s.queued.Add(-int64(len(body)))
+		s.pending.release(int64(len(body)))
 		return decodeMessage(body, dst)
 	}
 }
@@ -223,16 +237,59 @@ func (s *serverStream) readRequests(ctx context.Context) error {
 			return err
 		}
 		received = true
-		if s.queued.Add(int64(len(body))) <= int64(max(2*defaultMaxMessageBytes, s.maxBytes)) {
-			select {
-			case s.incoming <- body:
-				if !s.desc.ClientStreams {
-					close(s.incoming)
-				}
-				continue
-			default:
-			}
+		// Flow control: wait (without reading the socket) until the handler has room for this request.
+		if err := s.pending.acquire(s.waitContext, int64(len(body))); err != nil {
+			return err
 		}
-		return status.Error(codes.ResourceExhausted, "Too many pending RPC requests")
+		select {
+		case s.incoming <- body:
+		case <-s.waitContext.Done():
+			return context.Canceled
+		}
+		if !s.desc.ClientStreams {
+			close(s.incoming)
+		}
 	}
+}
+
+// byteBudget bounds the bytes queued between the socket reader and the handler.
+type byteBudget struct {
+	mu      sync.Mutex
+	limit   int64
+	used    int64
+	changed chan struct{} // Closed and replaced on every release.
+}
+
+func newByteBudget(limit int64) *byteBudget {
+	return &byteBudget{limit: limit, changed: make(chan struct{})}
+}
+
+// acquire waits until n more bytes fit. Only a single message larger than the whole budget is an error.
+func (b *byteBudget) acquire(ctx context.Context, n int64) error {
+	if n > b.limit {
+		return status.Error(codes.ResourceExhausted, "Request exceeds the pending byte limit")
+	}
+	for {
+		b.mu.Lock()
+		if b.used+n <= b.limit {
+			b.used += n
+			b.mu.Unlock()
+			return nil
+		}
+		changed := b.changed
+		b.mu.Unlock()
+		select {
+		case <-changed:
+		case <-ctx.Done():
+			return context.Canceled
+		}
+	}
+}
+
+func (b *byteBudget) release(n int64) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.used -= n
+	close(b.changed)
+	b.changed = make(chan struct{})
 }

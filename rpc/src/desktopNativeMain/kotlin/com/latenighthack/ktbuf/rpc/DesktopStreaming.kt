@@ -88,7 +88,9 @@ private suspend fun runStream(
     fun failure(code: Codes, message: String, cause: Throwable? = null) = RpcResponseException(url, "WS", code, message, cause)
     coroutineScope {
         val selectedProtocol = session.call.response.headers[HttpHeaders.SecWebSocketProtocol]?.trim()
-        val inbound = RpcInboundBuffer(byteLimit)
+        // The pump waits for room here instead of failing; while it waits it stops pulling `session.incoming`, so Ktor
+        // stops reading the socket (Curl and WinHTTP alike) and TCP pushes back on the server.
+        val inbound = RpcInboundBuffer(byteLimit.toLong())
         // Written by the pump, read by callers that may run on other threads.
         val statusMarker = AtomicReference<String?>(null)
         val terminal = AtomicReference<Throwable?>(null)
@@ -131,8 +133,9 @@ private suspend fun runStream(
                         is Frame.Binary -> {
                             if (statusMarker.value != null) throw failure(Codes.INVALID_ARGUMENT, "RPC frame after status marker")
                             val bytes = frame.data
-                            if (bytes.size > byteLimit) throw failure(Codes.RESOURCE_EXHAUSTED, "RPC response queue exceeds byte limit")
-                            if (!inbound.offer(bytes)) throw failure(Codes.RESOURCE_EXHAUSTED, "RPC response queue is full")
+                            if (bytes.size > byteLimit) throw failure(Codes.RESOURCE_EXHAUSTED, "RPC frame exceeds byte limit")
+                            // False only once the call has ended (closeInbound or the final cleanup).
+                            if (!inbound.send(bytes)) return@launch
                         }
                         else -> {}
                     }

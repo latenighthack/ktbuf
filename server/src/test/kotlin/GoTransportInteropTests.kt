@@ -5,6 +5,7 @@ import com.latenighthack.ktbuf.net.StreamTicketProvider
 import com.latenighthack.ktbuf.proto.Codes
 import com.latenighthack.ktbuf.rpc.HttpRpcClient
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.toList
@@ -23,7 +24,7 @@ class GoTransportInteropTests {
         assumeTrue("Run scripts/test-go-interop.sh to build the Go fixture", !binary.isNullOrBlank())
         val process = ProcessBuilder(checkNotNull(binary)).redirectError(ProcessBuilder.Redirect.INHERIT).start()
         try {
-            withTimeout(20_000) {
+            withTimeout(90_000) {
                 val baseUrl = withContext(Dispatchers.IO) {
                     checkNotNull(process.inputStream.bufferedReader().readLine()) { "Go server exited before startup" }
                 }
@@ -45,6 +46,30 @@ class GoTransportInteropTests {
                         assertEquals("GO_CONFORMANCE", failure.errorInfo?.reason)
                     }
                 }
+                // Flow control in both directions: bursts far beyond the 64-frame queues, slow consumers, no failures.
+                val flow = ConformanceServiceRpc(HttpRpcClient(baseUrl, false))
+                val burst = 2000
+                var expected = 1
+                flow.serverStream(AllTypes(fInt32 = burst, fString = "burst", fBytes = ByteArray(256))).collect {
+                    if (expected == 1) delay(300) // Let the burst back up behind the client's flow control.
+                    assertEquals(expected++, it.fInt32)
+                    if (it.fInt32 % 64 == 0) delay(2)
+                }
+                assertEquals(burst + 1, expected)
+                val requests = kotlinx.coroutines.flow.flow { for (i in 1..burst) emit(AllTypes(fInt32 = i, fString = "slow")) }
+                assertEquals(burst * (burst + 1) / 2, flow.clientStream(requests).fInt32)
+                val echoed = flow.bidi(kotlinx.coroutines.flow.flow { for (i in 1..burst) emit(AllTypes(fInt32 = i)) })
+                    .toList().map { it.fInt32 }
+                assertEquals((1..burst).toList(), echoed)
+                // Large frames: more than the client's 16 MiB inbound budget and the server's 32 MiB pending budget.
+                var large = 0
+                flow.serverStream(AllTypes(fInt32 = 24, fString = "burst", fBytes = ByteArray(1024 * 1024))).collect {
+                    if (large == 0) delay(300)
+                    assertEquals(++large, it.fInt32)
+                }
+                assertEquals(24, large)
+                val largeRequests = kotlinx.coroutines.flow.flow { for (i in 1..40) emit(AllTypes(fInt32 = i, fString = "slow", fBytes = ByteArray(1024 * 1024))) }
+                assertEquals(40 * 41 / 2, flow.clientStream(largeRequests).fInt32)
                 val ticketClient = HttpRpcClient(baseUrl, false, StreamTicketProvider { "reject" }, "ktbuf-ticket")
                 val authFailure = assertFailsWith<RpcResponseException> {
                     ConformanceServiceRpc(ticketClient).serverStream(first).toList()

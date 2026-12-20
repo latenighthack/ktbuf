@@ -1224,9 +1224,38 @@ protocol: on those connections a text frame is an error (`INVALID_ARGUMENT`), an
 server's handler coroutine is cancelled when the connection goes away.
 
 **Limits.** Each frame is limited to 16 MiB (`ProtobufLimits().maxMessageBytes`) in both directions, and the JVM and
-Android clients enforce the same limit on unary request and response bodies. The client also
-buffers at most 64 unread inbound frames and 16 MiB of unread inbound data; overflowing either fails the call with
-`RESOURCE_EXHAUSTED`. Node's `ws` client is configured with `maxPayload: 16777216` and per-message deflate disabled.
+Android clients enforce the same limit on unary request and response bodies. A single frame over the limit fails the call
+with `RESOURCE_EXHAUSTED` (`OUT_OF_RANGE` for a server response). Node's `ws` client is configured with
+`maxPayload: 16777216` and per-message deflate disabled.
+
+**Flow control.** Neither side ends a stream because its peer sends faster than the application consumes. Each side
+buffers a bounded number of unread frames and, when that buffer is full, stops reading the WebSocket until the
+application catches up. TCP flow control then slows the sender down, whose own sends wait in turn. A burst of any length
+therefore arrives complete and in order, it just takes longer.
+
+| Side | Buffered before it stops reading | How it stops |
+| --- | --- | --- |
+| Go server (`ktbuf/go`) | 64 requests and 32 MiB (or the configured message limit, if larger) | The socket reader waits for the handler's `Recv`. |
+| JVM / Android (OkHttp) | 64 frames and 16 MiB | `onMessage` blocks OkHttp's per-socket reader thread. |
+| iOS / macOS (`NSURLSessionWebSocketTask`) | 64 frames and 16 MiB | The next `receiveMessage` is issued only once there is room. |
+| Linux / Windows (Ktor Curl / WinHttp) | 64 frames and 16 MiB | The client stops pulling Ktor's `incoming` channel. |
+| Node (`ws`) | 64 frames or 8 MiB, then `pause()`; `resume()` once below | The `ws` socket stops reading. |
+| Browser `WebSocket` | 32 MiB and 65,536 frames, then **`RESOURCE_EXHAUSTED`** | Cannot pause (see below). |
+
+On the sending side, `send` waits while the transport's own outgoing buffer holds more than 1 MiB (OkHttp, which otherwise
+closes the socket at 16 MiB, and both JS WebSocket APIs, polled via `bufferedAmount`). Apple and the Go server wait for
+each frame to be written, and Ktor's bounded outgoing channel suspends the sender. The Go server gives up on a single response write that makes no
+progress for 30 seconds.
+
+The browser `WebSocket` API delivers every message as it arrives and has no way to pause reading, so a browser client
+cannot apply backpressure. It buffers up to twice the message limit (32 MiB) and 65,536 frames of unread responses, and a
+consumer that falls further behind than that fails the call with `RESOURCE_EXHAUSTED`. Keep browser consumers draining
+promptly, or have the server pace large bursts.
+
+While the Go server is applying backpressure to a client (the handler is not calling `Recv`), it does not read the
+socket, so it notices that the client has disconnected only at the handler's next `Recv` or `Send` (or when the handler's
+context is cancelled for another reason). A handler that stops reading must not wait for the client's own next request to
+make progress: in a bidirectional stream where both sides only send, both eventually wait for each other.
 
 ### Implementing a peer in another language
 
