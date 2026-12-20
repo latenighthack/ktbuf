@@ -147,7 +147,10 @@ class Peer(BaseHTTPRequestHandler):
             handshake_queries[identifier] = parsed.query
             handshake_paths[identifier] = parsed.path
             started.add(identifier)
-        self.connection.settimeout(10)
+        # Only a backstop for abandoned connections. It bounds each recv and each whole sendall, so it must exceed the time
+        # the slowest client (the iosX64 simulator on Intel CI runners) takes to write or read a 16 MiB message; at 10 s
+        # the peer dropped such a client mid-message and the client saw a broken pipe.
+        self.connection.settimeout(60)
         self.close_connection = True
         try:
             if parsed.path.endswith("/Burst"):
@@ -168,16 +171,27 @@ class Peer(BaseHTTPRequestHandler):
             elif parsed.path.endswith("/Error"):
                 if CAPABILITY in offered: self.frame(1, (MARKER + status_details(13)).encode())
                 self.frame(8, struct.pack("!H", 4013) + b"arbitrary error detail")
+            # A data message may be fragmented (browsers split large messages into ~128 KiB frames): its first frame has the
+            # data opcode and FIN clear, then continuation frames (opcode 0) follow, the last with FIN set. Control frames
+            # can arrive between fragments. Reassemble before echoing so every client gets back exactly what it sent.
+            fragments, fragment_opcode = None, 0
             while True:
                 first, second = self.exact(2)
-                opcode = first & 15
+                fin, opcode = first & 128, first & 15
                 size = second & 127
                 if size == 126: size = struct.unpack("!H", self.exact(2))[0]
                 elif size == 127: size = struct.unpack("!Q", self.exact(8))[0]
-                if size > 16777216: raise ValueError("oversized fixture request")
+                if size + (len(fragments) if fragments is not None else 0) > 16777216: raise ValueError("oversized fixture request")
                 mask = self.exact(4) if second & 128 else b""
                 data = self.exact(size)
                 if mask and size: data = (int.from_bytes(data, 'big') ^ int.from_bytes((mask * (size // 4 + 1))[:size], 'big')).to_bytes(size, 'big')
+                if opcode in (0, 1, 2) and not (fin and fragments is None):
+                    if opcode == 0 and fragments is None: raise ValueError("continuation frame without a message")
+                    if opcode != 0 and fragments is not None: raise ValueError("new message before the previous one ended")
+                    if opcode != 0: fragments, fragment_opcode = bytearray(), opcode
+                    fragments += data
+                    if not fin: continue
+                    data, opcode, fragments = bytes(fragments), fragment_opcode, None
                 if opcode == 8:
                     if not parsed.path.endswith(("/Burst", "/Error")): self.frame(8, struct.pack("!H", 1000))
                     break

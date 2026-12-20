@@ -113,6 +113,26 @@ tasks.withType<KotlinJsTest>().configureEach {
         recordPeerUrl(url)
     }
 }
+// Kotlin/JS reads browser results from Karma's TeamCity output. If that parser fails (one multi-MiB assertion message was
+// enough) it drops every later result and the task still succeeds. karma.config.d/summary.js writes Karma's own counts;
+// fail unless they match what Gradle recorded and nothing failed.
+tasks.withType<KotlinJsTest>().matching { it.name == "jsBrowserTest" }.configureEach {
+    val summaryFile = rootProject.layout.buildDirectory.file("rpc-karma-summary.json")
+    val resultsDir = reports.junitXml.outputLocation
+    doFirst { summaryFile.get().asFile.delete() }
+    doLast {
+        val file = summaryFile.get().asFile
+        check(file.isFile) { "Karma wrote no result summary ($file): the browser run did not complete" }
+        @Suppress("UNCHECKED_CAST")
+        val summary = groovy.json.JsonSlurper().parse(file) as Map<String, Any?>
+        fun count(key: String) = (summary[key] as Number).toInt()
+        val karmaTotal = count("success") + count("failed") + count("skipped")
+        val recorded = resultsDir.get().asFile.listFiles { f -> f.name.endsWith(".xml") }.orEmpty()
+            .sumOf { Regex("<testcase\\b").findAll(it.readText()).count() }
+        check(count("failed") == 0 && summary["error"] != true && summary["disconnected"] != true) { "Karma reported a failed browser run: $summary" }
+        check(karmaTotal > 0 && recorded == karmaTotal) { "Karma ran $karmaTotal browser tests but Gradle recorded $recorded: results were lost ($summary)" }
+    }
+}
 tasks.withType<KotlinNativeTest>().configureEach {
     usesService(transportPeer)
     inputs.file(peerScript)

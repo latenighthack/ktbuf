@@ -41,7 +41,7 @@ class CurlEngineGateTests {
         outgoing.send(Frame.Binary(true, payload))
         val frame = incoming.receive()
         assertTrue(frame is Frame.Binary, "expected binary frame, got $frame")
-        assertContentEquals(payload, frame.data)
+        assertSameBytes(payload, frame.data)
     }
 
     private fun run(block: suspend CoroutineScope.() -> Unit) = runBlocking { withTimeout(60_000) { coroutineScope { block() } } }

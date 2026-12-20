@@ -55,8 +55,8 @@ All artifacts are published to Maven Central under the group `com.latenighthack.
 kotlin {
     sourceSets {
         commonMain.dependencies {
-            implementation("com.latenighthack.ktbuf:ktbuf-library:1.3.0")
-            implementation("com.latenighthack.ktbuf:ktbuf-rpc:1.3.0")
+            implementation("com.latenighthack.ktbuf:ktbuf-library:1.4.0")
+            implementation("com.latenighthack.ktbuf:ktbuf-rpc:1.4.0")
         }
     }
 }
@@ -65,10 +65,10 @@ kotlin {
 ```kotlin
 // build.gradle.kts (JVM backend)
 dependencies {
-    implementation("com.latenighthack.ktbuf:ktbuf-library:1.3.0")
-    implementation("com.latenighthack.ktbuf:ktbuf-server:1.3.0")
-    testImplementation("com.latenighthack.ktbuf:ktbuf-test:1.3.0")
-    testImplementation("com.latenighthack.ktbuf:ktbuf-rpc:1.3.0")
+    implementation("com.latenighthack.ktbuf:ktbuf-library:1.4.0")
+    implementation("com.latenighthack.ktbuf:ktbuf-server:1.4.0")
+    testImplementation("com.latenighthack.ktbuf:ktbuf-test:1.4.0")
+    testImplementation("com.latenighthack.ktbuf:ktbuf-rpc:1.4.0")
 }
 ```
 
@@ -231,7 +231,7 @@ kotlin {
         val commonMain by getting {
             // Wiring the task provider makes every compile task depend on code generation.
             kotlin.srcDir(generateProtoKotlin)
-            dependencies { api("com.latenighthack.ktbuf:ktbuf-library:1.3.0") }
+            dependencies { api("com.latenighthack.ktbuf:ktbuf-library:1.4.0") }
         }
     }
 }
@@ -1448,7 +1448,7 @@ uses the `com.vanniktech.maven.publish` plugin against the Maven Central portal.
      by linking the test executables on an x64 runner and running them on an arm64 runner
      (`scripts/run-native-test-binaries.sh`; Kotlin/Native has no Linux arm64 build host);
    - runs the generator regression (`scripts/validate-generator.sh`) and the code-generation cache regression.
-2. Push a tag `v<version>` (e.g. `v1.3.0`). `.github/workflows/release.yml`:
+2. Push a tag `v<version>` (e.g. `v1.4.0`). `.github/workflows/release.yml`:
    - reruns the full validation workflow;
    - checks that the tag matches the project version;
    - publishes `ktbuf-library`, `ktbuf-validate`, `ktbuf-rpc`, `ktbuf-patch`, `ktbuf-server` and `ktbuf-test` with

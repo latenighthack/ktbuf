@@ -7,6 +7,7 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.ClosedReceiveChannelException
 import kotlin.test.*
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 
 /** WebSocket streaming behaviour that must be identical on every platform, against transport_peer.py. */
 class PeerStreamingTransportTests {
@@ -29,7 +30,7 @@ class PeerStreamingTransportTests {
             client.serverStreamingCall(method("Echo", "ds-echo"), {
                 for (payload in listOf(byteArrayOf(1, 2, 3), ByteArray(0), ByteArray(70_000) { it.toByte() })) {
                     send(payload)
-                    assertContentEquals(payload, receive())
+                    assertSameBytes(payload, receive())
                 }
             }, {})
         } finally { client.closeAndJoin() }
@@ -298,13 +299,28 @@ class PeerStreamingTransportTests {
     @Test fun largeMessagesRoundTrip() = peerTest(60.seconds) {
         val client = HttpRpcClient(peerUrl())
         try {
+            // Per-step timings go into any failure, so a slow platform (e.g. the iosX64 simulator) shows where time went.
+            val steps = mutableListOf<String>()
             client.serverStreamingCall(method("Echo", "ds-large"), {
                 for (size in listOf(1_142_787, 2 * 1024 * 1024, 5_000_000, 8 * 1024 * 1024, 16 * 1024 * 1024).filter { it <= platformMaxOutboundMessageBytes }) {
-                    val payload = ByteArray(size) { (it % 251).toByte() }
-                    send(payload)
-                    assertContentEquals(payload, receive())
+                    var mark = TimeSource.Monotonic.markNow()
+                    fun step(name: String) { steps += "$size $name ${mark.elapsedNow().inWholeMilliseconds}ms"; mark = TimeSource.Monotonic.markNow() }
+                    try {
+                        val payload = ByteArray(size) { (it % 251).toByte() }
+                        step("built")
+                        send(payload)
+                        step("sent")
+                        val echoed = receive()
+                        step("received")
+                        assertSameBytes(payload, echoed, "echo of $size bytes")
+                        step("compared")
+                    } catch (failure: Throwable) {
+                        if (failure is CancellationException) throw failure
+                        throw AssertionError("$size-byte echo failed after [${steps.joinToString()}] (${mark.elapsedNow().inWholeMilliseconds}ms into the step): $failure", failure)
+                    }
                 }
             }, {})
+            println("largeMessagesRoundTrip timings: ${steps.joinToString()}")
         } finally { client.closeAndJoin() }
     }
 

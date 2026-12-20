@@ -37,7 +37,7 @@ class DesktopTlsTests {
             client.serverStreamingCall(method("Echo"), {
                 for (payload in listOf(byteArrayOf(4, 5), ByteArray(0), ByteArray(70_000) { it.toByte() })) {
                     send(payload)
-                    assertContentEquals(payload, receive())
+                    assertSameBytes(payload, receive())
                 }
             }, {})
         } finally { client.closeAndJoin() }

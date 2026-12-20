@@ -44,7 +44,7 @@ class DesktopOutboundLimitTests {
                 val payload = ByteArray(desktopMaxOutboundWebSocketFrameBytes) { (it % 251).toByte() }
                 repeat(if (isLinux) 5 else 1) {
                     send(payload)
-                    assertContentEquals(payload, receive())
+                    assertSameBytes(payload, receive())
                 }
             }, {})
         } finally { client.closeAndJoin() }
